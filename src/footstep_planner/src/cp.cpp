@@ -68,7 +68,7 @@ class CP_Node : public rclcpp::Node{
         rclcpp::Publisher<geometry_msgs::msg::Point>::SharedPtr step_pub_;
         
 
-        Eigen::Vector3d x_dot_des_ {0.85, 0.0, 0.0};
+        Eigen::Vector3d x_dot_des_ {0.05, 0.0, 0.0};
         std::unique_ptr<dynamics::RobotModel> model_;
         robot::RobotState state_;
         capturepoint::CapturePoint cp_;

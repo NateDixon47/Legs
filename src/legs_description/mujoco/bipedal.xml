@@ -36,6 +36,13 @@
       <joint name="base_pitch" type="hinge" axis="0 1 0"/> -->
       <freejoint name="base_free"/>
 
+      <!-- IMU mounting point. Deliberately at the base body origin with identity
+           orientation, so the accelerometer/gyro readings ARE base-frame quantities
+           and the estimator needs no IMU-to-base transform. The physical IMU will sit
+           at an offset; that adds a lever-arm term (w_dot x r + w x (w x r)) to the
+           accelerometer, to be handled once the real mount is known. -->
+      <site name="imu" pos="0 0 0" size="0.01" rgba="0 1 0 1"/>
+
 
       <inertial pos="-0.00011 0.0 -0.04551" mass="7.13137"
                 fullinertia="0.081061 0.106576 0.129409 0.000089 -0.000051 -0.022384"/>
@@ -153,5 +160,26 @@
     <motor name="right_hip_pitch" joint="right_hip_pitch" ctrlrange="-60 60" gear="1"/>
     <motor name="right_knee"      joint="right_knee"      ctrlrange="-60 60" gear="1"/>
   </actuator>
+
+  <!-- Estimator inputs vs. scoring reference.
+       accelerometer + gyro are the ONLY sensors the state estimator may read: they are
+       what the real robot has. noise is on deliberately -- a filter tuned against
+       noiseless sensors is tuned against a plant that does not exist. (MuJoCo adds white
+       noise only; a constant gyro bias, which is what actually makes attitude hard, has
+       to be injected downstream.)
+       framequat/framelinvel are ground truth, published so estimator error can be
+       measured. The estimator must never read them. -->
+  <sensor>
+    <accelerometer name="imu_acc"     site="imu" noise="0.05"/>
+    <gyro          name="imu_gyro"    site="imu" noise="0.01"/>
+
+    <!-- Referenced to the imu SITE, not the base body: for objtype="body" MuJoCo
+         reports the body's INERTIAL frame, and this base has a fullinertia that the
+         compiler diagonalises into body_iquat = (-0.19, 0.68, -0.19, 0.68). Comparing
+         against that would show a constant ~160 deg attitude "error". The site is
+         identity w.r.t. the base, so it is the frame the accelerometer/gyro live in. -->
+    <framequat     name="base_quat"   objtype="site" objname="imu"/>
+    <framelinvel   name="base_linvel" objtype="site" objname="imu"/>
+  </sensor>
 
 </mujoco>
