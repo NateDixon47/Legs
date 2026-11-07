@@ -6,6 +6,12 @@ joint_state_broadcaster:
   ros__parameters:
     type: joint_state_broadcaster/JointStateBroadcaster
 
+imu_sensor_broadcaster:
+  ros__parameters:
+    type: imu_sensor_broadcaster/IMUSensorBroadcaster
+    sensor_name: base_imu
+    frame_id: base_link
+
 # Single position controller over all 6 leg joints. Publish a 6-element
 # MuJoCo's position actuators servo each joint to the commanded angle.
 effort_controller:

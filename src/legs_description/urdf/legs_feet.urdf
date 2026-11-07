@@ -414,6 +414,29 @@
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
     </joint>
+    <!-- Base IMU, mapped to the MJCF sensors base_accel / base_gyro / base_quat.
+         mujoco_type makes the plugin treat this as an IMU; without it register_sensors()
+         silently skips the sensor. mujoco_sensor_name is the prefix the plugin appends
+         _accel/_gyro/_quat to. Omit it and it would default to this sensor's own name
+         and look for the non-existent 'base_imu_quat'.
+
+         orientation.* is filled from the MJCF framequat, which is GROUND TRUTH, not a
+         measurement. The state estimator reads angular_velocity and linear_acceleration
+         only; orientation exists so the estimate can be scored against it. -->
+    <sensor name="base_imu">
+      <state_interface name="orientation.x"/>
+      <state_interface name="orientation.y"/>
+      <state_interface name="orientation.z"/>
+      <state_interface name="orientation.w"/>
+      <state_interface name="angular_velocity.x"/>
+      <state_interface name="angular_velocity.y"/>
+      <state_interface name="angular_velocity.z"/>
+      <state_interface name="linear_acceleration.x"/>
+      <state_interface name="linear_acceleration.y"/>
+      <state_interface name="linear_acceleration.z"/>
+      <param name="mujoco_type">imu</param>
+      <param name="mujoco_sensor_name">base</param>
+    </sensor>
   </ros2_control>
 
 </robot> 

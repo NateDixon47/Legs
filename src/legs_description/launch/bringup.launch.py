@@ -75,7 +75,7 @@ def launch_setup(context, *args, **kwargs):
 
     ]
 
-    # Spawn both controllers in a single sequential call. Two parallel spawners
+    # Spawn all controllers in a single sequential call. Two parallel spawners
     # race on the controller-switch and trip a STRICT-switch abort.
     nodes.append(
         Node(
@@ -83,6 +83,7 @@ def launch_setup(context, *args, **kwargs):
             executable="spawner",
             arguments=[
                 "joint_state_broadcaster",
+                "imu_sensor_broadcaster",
                 "effort_controller",
                 "--param-file",
                 controllers,

@@ -170,8 +170,8 @@
        framequat/framelinvel are ground truth, published so estimator error can be
        measured. The estimator must never read them. -->
   <sensor>
-    <accelerometer name="imu_acc"     site="imu" noise="0.05"/>
-    <gyro          name="imu_gyro"    site="imu" noise="0.01"/>
+    <accelerometer name="base_accel" site="imu" noise="0.05"/>
+    <gyro          name="base_gyro"  site="imu" noise="0.01"/>
 
     <!-- Referenced to the imu SITE, not the base body: for objtype="body" MuJoCo
          reports the body's INERTIAL frame, and this base has a fullinertia that the
