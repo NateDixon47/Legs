@@ -8,6 +8,11 @@ log/
 #                 then `rosdep install --from-paths src --ignore-src -r -y` and colcon build
 src/mujoco_ros2_control/
 
+# --- RobStride SDK: a symlink to the working copy at ~/robstride_ws/robstride_sdk,
+#     which is its own git repo and carries local uncommitted changes. ---
+# Re-create with: ln -s ~/robstride_ws/robstride_sdk src/robstride_sdk
+src/robstride_sdk
+
 # --- python ---
 __pycache__/
 *.pyc

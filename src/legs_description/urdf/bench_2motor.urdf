@@ -1,0 +1,68 @@
+<?xml version="1.0"?>
+<robot name="robstride_bench">
+
+  <!-- Two loose RS03 motors on the bench. These links exist only so the joints are
+       well-formed URDF; none of this geometry matches the real robot. Both joints hang
+       off base_link in parallel rather than in a chain, because the motors are not
+       mechanically connected to each other. -->
+  <link name="base_link"/>
+
+  <link name="left_hip_pitch_link">
+    <visual>
+      <geometry><cylinder radius="0.04" length="0.05"/></geometry>
+      <material name="grey"><color rgba="0.5 0.5 0.5 1.0"/></material>
+    </visual>
+  </link>
+
+  <link name="left_knee_link">
+    <visual>
+      <geometry><cylinder radius="0.04" length="0.05"/></geometry>
+      <material name="grey"/>
+    </visual>
+  </link>
+
+  <joint name="left_hip_pitch" type="revolute">
+    <parent link="base_link"/>
+    <child link="left_hip_pitch_link"/>
+    <origin xyz="0 0.1 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <!-- Documentation only: nothing in the hardware interface reads these, and
+         ros2_control does not enforce joint limits without a joint-limits interface.
+         Values are the RS03's own limits (60 Nm, 20 rad/s) for reference. -->
+    <limit lower="-1.57" upper="1.57" effort="60.0" velocity="20.0"/>
+  </joint>
+
+  <joint name="left_knee" type="revolute">
+    <parent link="base_link"/>
+    <child link="left_knee_link"/>
+    <origin xyz="0 -0.1 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.57" upper="1.57" effort="60.0" velocity="20.0"/>
+  </joint>
+
+  <ros2_control name="RobstrideSystem" type="system">
+    <hardware>
+      <plugin>robstride_hardware/RobstrideSystem</plugin>
+    </hardware>
+
+    <!-- Document order sets the index order: the first joint listed becomes motor
+         index 0 in motor_ids_, and index 0 in MotorInterface's state vector. Which
+         physical motor answers to which joint is decided here and nowhere else. -->
+    <joint name="left_hip_pitch">
+      <param name="motor_id">2</param>
+      <command_interface name="position"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+
+    <joint name="left_knee">
+      <param name="motor_id">1</param>
+      <command_interface name="position"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+  </ros2_control>
+
+</robot>

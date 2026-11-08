@@ -1,0 +1,32 @@
+# Bench rig: two loose RS03 motors driven through robstride_hardware.
+#
+# Deliberately separate from controllers.yaml:
+#   - this runs in its own controller_manager, because the MuJoCo component already
+#     exports left_hip_pitch/* and two components cannot export the same interface key
+#   - the serial bus is only validated at 100 Hz, not 500
+controller_manager:
+  ros__parameters:
+    update_rate: 100
+
+    # Hold the hardware in UNCONFIGURED at startup, so launching does not energize the
+    # motors: on_configure() runs MotorInterface::initialize(), which enables them.
+    # The name here is the <ros2_control name="..."> attribute, not the plugin class.
+    hardware_components_initial_state:
+      unconfigured:
+        - RobstrideSystem
+
+joint_state_broadcaster:
+  ros__parameters:
+    type: joint_state_broadcaster/JointStateBroadcaster
+
+# Streams a 2-element position target in radians, in URDF joint order
+# (left_hip_pitch, left_knee):
+#   ros2 topic pub /position_controller/commands std_msgs/msg/Float64MultiArray \
+#     "data: [0.0, 0.0]"
+position_controller:
+  ros__parameters:
+    type: forward_command_controller/ForwardCommandController
+    interface_name: position
+    joints:
+      - left_hip_pitch
+      - left_knee

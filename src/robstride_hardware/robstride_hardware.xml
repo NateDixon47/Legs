@@ -1,0 +1,10 @@
+<library path="robstride_hardware">
+  <class name="robstride_hardware/RobstrideSystem"
+         type="robstride_hardware::RobstrideSystem"
+         base_class_type="hardware_interface::SystemInterface">
+    <description>
+      ros2_control SystemInterface for RobStride RS03 actuators driven over the
+      RobStride USB-CAN adapter's serial bridge.
+    </description>
+  </class>
+</library>
