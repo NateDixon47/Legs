@@ -13,7 +13,8 @@ install(DIRECTORY urdf mujoco meshes config launch rviz
   DESTINATION share/${PROJECT_NAME})
 
 # Python helper nodes, installed where `ros2 run` / launch executables are found.
-install(PROGRAMS scripts/odom_to_tf.py
+install(PROGRAMS scripts/odom_to_tf.py scripts/sim_mirror.py scripts/sine_probe.py
+  scripts/goto_position.py scripts/ping_bridge.py
   DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)

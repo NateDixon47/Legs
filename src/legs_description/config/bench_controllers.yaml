@@ -4,7 +4,7 @@
 #   - this runs in its own controller_manager, because the MuJoCo component already
 #     exports left_hip_pitch/* and two components cannot export the same interface key
 #   - the serial bus is only validated at 100 Hz, not 500
-controller_manager:
+/bench/controller_manager:
   ros__parameters:
     update_rate: 100
 
@@ -15,15 +15,20 @@ controller_manager:
       unconfigured:
         - RobstrideSystem
 
-joint_state_broadcaster:
+/bench/joint_state_broadcaster:
   ros__parameters:
     type: joint_state_broadcaster/JointStateBroadcaster
+    # Publish to /joint_state_broadcaster/joint_states instead of /joint_states, so the
+    # bench rig's 2 joints do not interleave with the sim's 6 on one topic. sim_mirror.py
+    # cannot tell them apart by name -- both carry left_hip_pitch and left_knee -- so this
+    # separation is what makes the mirroring correct, not just tidy.
+    use_local_topics: true
 
 # Streams a 2-element position target in radians, in URDF joint order
 # (left_hip_pitch, left_knee):
-#   ros2 topic pub /position_controller/commands std_msgs/msg/Float64MultiArray \
+#   ros2 topic pub /bench/position_controller/commands std_msgs/msg/Float64MultiArray \
 #     "data: [0.0, 0.0]"
-position_controller:
+/bench/position_controller:
   ros__parameters:
     type: forward_command_controller/ForwardCommandController
     interface_name: position

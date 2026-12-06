@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://relaxng.org/ns/structure/1.0"?>
+<package format="3">
+  <name>robstride_can_bridge</name>
+  <version>0.1.0</version>
+  <description>
+    Transport bridge between the RobStride CH340 USB-CAN adapter and the can_msgs/Frame
+    topics that robstride_ros2_control's driver expects. Stands in for ros2_socketcan on a
+    serial adapter that the kernel cannot expose as a SocketCAN interface. Reuses
+    SerialTransport from the RobStride SDK for the 17-byte AT framing.
+  </description>
+  <maintainer email="ndixon4715@gmail.com">nate</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>can_msgs</depend>
+  <!-- The SDK's colcon package is robstride_sdk; its CMake package and target are both
+       named robstride. Only SerialTransport is used from it: the SDK's own protocol layer
+       is unused here, because robstride_driver does all encoding and decoding. -->
+  <depend>robstride_sdk</depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

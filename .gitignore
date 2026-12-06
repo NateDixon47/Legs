@@ -13,6 +13,12 @@ src/mujoco_ros2_control/
 # Re-create with: ln -s ~/robstride_ws/robstride_sdk src/robstride_sdk
 src/robstride_sdk
 
+# --- vendored third-party: RobStride ros2_control stack (robstride_driver,
+#     robstride_ros2_control, robstride_examples, robstride_ros2). Replaces the
+#     hand-written robstride_hardware plugin. ---
+# Re-create with: git clone https://github.com/s2015-turtle/robstride_ros2.git src/robstride_ros2
+src/robstride_ros2/
+
 # --- python ---
 __pycache__/
 *.pyc

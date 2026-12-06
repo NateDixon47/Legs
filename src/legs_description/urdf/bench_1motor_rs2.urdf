@@ -1,0 +1,190 @@
+<?xml version="1.0"?>
+<robot name="robstride_bench_1motor_rs2">
+
+  <!-- DIAGNOSTIC RIG: one motor, driven by the VENDORED robstride_ros2 stack.
+       Written 2026-12-05 as the replacement for bench_1motor.urdf, which drives the
+       hand-written robstride_hardware plugin. That plugin is retired (COLCON_IGNORE) and
+       its install tree deleted, so its plugin string no longer resolves and this file is
+       the only way to bring the bench up.
+
+       Same geometry as bench_1motor.urdf: both links and joints are kept so
+       robot_state_publisher is unchanged, only left_hip_pitch is in the ros2_control
+       block, and the joint name is just a label for the motor under test rather than a
+       claim about which limb it drives. Any other motor can stay powered and wired; it
+       simply never gets commanded, which keeps the bus electrically identical.
+
+       Two loose RS03 motors on the bench. These links exist only so the joints are
+       well-formed URDF; none of this geometry matches the real robot. Both joints hang
+       off base_link in parallel rather than in a chain, because the motors are not
+       mechanically connected to each other. -->
+  <link name="base_link"/>
+
+  <link name="left_hip_pitch_link">
+    <visual>
+      <geometry><cylinder radius="0.04" length="0.05"/></geometry>
+      <material name="grey"><color rgba="0.5 0.5 0.5 1.0"/></material>
+    </visual>
+  </link>
+
+  <link name="left_knee_link">
+    <visual>
+      <geometry><cylinder radius="0.04" length="0.05"/></geometry>
+      <material name="grey"/>
+    </visual>
+  </link>
+
+  <joint name="left_hip_pitch" type="revolute">
+    <parent link="base_link"/>
+    <child link="left_hip_pitch_link"/>
+    <origin xyz="0 0.1 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <!-- Documentation only: nothing in the hardware interface reads these, and
+         ros2_control does not enforce joint limits without a joint-limits interface. The
+         enforced limits are the command_position_min/max params below, which the driver
+         checks on every write. Values are the RS03's own limits (60 Nm, 20 rad/s). -->
+    <limit lower="-1.57" upper="1.57" effort="60.0" velocity="20.0"/>
+  </joint>
+
+  <joint name="left_knee" type="revolute">
+    <parent link="base_link"/>
+    <child link="left_knee_link"/>
+    <origin xyz="0 -0.1 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.57" upper="1.57" effort="60.0" velocity="20.0"/>
+  </joint>
+
+  <!-- The component name is load-bearing in two places beyond this file:
+         * bench_1motor_rs2_controllers.yaml refers to it in
+           hardware_components_initial_state, and a mismatch means the component is NOT
+           held unconfigured at startup, so launching would energize the motor.
+         * the driver derives its CAN transport node name from it, so this one becomes
+           /robstride_system_can_transport.
+       Params are written out literally rather than via the repo's
+       robstride_motor_profiles.xacro macros. The macros only expand to these same <param>
+       tags, their include path is relative (the file must sit beside this one), and
+       spelling them out means every value the driver will act on is visible here. -->
+  <ros2_control name="robstride_system" type="system">
+    <hardware>
+      <plugin>robstride_ros2/RobStrideSystem</plugin>
+
+      <!-- The driver opens no CAN device. It publishes frames on can_tx_topic and reads
+           replies on can_rx_topic, and robstride_can_bridge carries them to the CH340
+           serial adapter. Swapping in a real SocketCAN adapter later means running
+           ros2_socketcan instead of the bridge and changing nothing here.
+
+           ABSOLUTE topic names on purpose. The driver creates its own node, which is NOT
+           inside the /bench namespace that ros2_control_node runs in, so a relative name
+           would resolve to /to_can_bus for the driver and /bench/to_can_bus for a
+           namespaced bridge. Nothing would connect and neither side would say why. -->
+      <param name="can_tx_topic">/to_can_bus</param>
+      <param name="can_rx_topic">/from_can_bus</param>
+
+      <!-- Feeds the driver's receive subscription depth. Its QoS is hardcoded RELIABLE
+           and VOLATILE on both topics; the bridge matches that deliberately. -->
+      <param name="can_rx_qos_depth">32</param>
+
+      <!-- Host id placed in every outgoing frame, and the id the driver requires in the
+           low byte of a feedback frame before it will accept it. The old SDK path used 0,
+           so captures from before 2026-12-05 look different on the wire. Either value
+           works as long as both directions agree, which they do here. -->
+      <param name="host_can_id">253</param>
+
+      <!-- DELIBERATELY false, and the single most important line in this file. The
+           repo's own example sets this true, which would issue a set-zero to the motor on
+           EVERY activate and redefine the encoder zero to wherever the shaft happened to
+           be sitting. Zeroing is reserved for setting the robot's zero configuration once
+           the full robot is assembled. -->
+      <param name="set_zero_on_activate">false</param>
+
+      <!-- Sends a stop with the clear-fault bit before configuring, so a motor left in a
+           fault state from a previous run comes up instead of refusing to enable. -->
+      <param name="clear_faults_on_activate">true</param>
+
+      <!-- Stop the hardware if feedback goes silent this long. Safe for a bench rig: a
+           motor that has stopped answering should not keep being commanded. -->
+      <param name="feedback_timeout_ms">3000</param>
+      <param name="fail_on_feedback_timeout">true</param>
+
+      <!-- How long on_configure waits for the bridge to appear on both topics before
+           giving up. The bridge must therefore be running FIRST, and its own startup is
+           not instant: SerialTransport::connect() sends the adapter's AT mode command and
+           then sleeps 500 ms. -->
+      <param name="startup_connection_timeout_ms">3000</param>
+
+      <!-- Left at the driver's defaults: startup_confirmation_timeout_ms 500,
+           startup_retries 3, transmit_failure_timeout_ms 1000,
+           run_mode_recovery_timeout_ms 500, run_mode_recovery_retry_interval_ms 100,
+           shutdown_stop_repetitions 3, shutdown_stop_interval_ms 20,
+           shutdown_confirmation_timeout_ms 300. Worth revisiting only if bring-up proves
+           flaky; they are not safety relevant the way set_zero_on_activate is. -->
+    </hardware>
+
+    <joint name="left_hip_pitch">
+      <!-- model picks the structural limits out of robstride_driver's own profile table:
+           RS03 is position +/-4*pi rad, velocity +/-20 rad/s, effort +/-60 Nm, kp_max
+           5000, kd_max 100. Those match the SDK's PROFILE_RS03 exactly, which is good
+           independent confirmation of both. Supplying any numeric limit alongside a known
+           model is only legal if it matches, so none are supplied. -->
+      <param name="model">RS03</param>
+
+      <!-- The motor under test. Set this to the id actually plugged in: the driver's
+           startup readback fails for an absent id, so on_configure returns ERROR and the
+           component never leaves UNCONFIGURED. -->
+      <param name="can_id">1</param>
+
+      <!-- Motor side CAN watchdog, written to parameter 0x7028 on every activate. Per the
+           repo's README 20000 ticks is one second, so this is 1 s and the macro default of
+           4000 would be 200 ms. Started deliberately loose: only addressed motion commands
+           refresh this deadline, and the added latency of DDS plus a serial bridge has
+           never been measured, so a 200 ms deadline could drop the motor to Reset mid-run
+           for reasons that have nothing to do with the control loop. Tighten it once the
+           bridge's round-trip time is known.
+
+           NOTE this is a real behaviour change: the old SDK path left CAN_TIMEOUT at 0,
+           i.e. no watchdog at all. A motor dropping out on a comms gap is now expected,
+           and is a safety improvement. -->
+      <param name="can_timeout_ticks">20000</param>
+
+      <!-- PLACEHOLDERS, to be tuned on hardware. Run mode is 0 (operation) under this
+           stack, not PP, so the motor's own PD loop is what turns a position command into
+           motion. There is no MAX_VEL / ACC_SET profile generator shaping it any more:
+           these two gains ARE the behaviour. RS03 permits kp up to 5000 and kd up to 100;
+           starting near either would be violent. Start here, confirm the shaft holds
+           without buzzing, then raise kp. -->
+      <param name="kp">400.0</param>
+      <param name="kd">4.0</param>
+
+      <!-- Per joint transforms applied by the driver, all identity for a loose bench
+           motor. direction must be exactly 1 or -1; gear_ratio must be positive. -->
+      <param name="direction">1</param>
+      <param name="gear_ratio">1.0</param>
+      <param name="position_offset">0.0</param>
+
+      <!-- Operational limit, enforced by the driver on every command. The driver REJECTS
+           an out of range command rather than clamping it, so commanding 2.0 here is an
+           error that shows up in the log, not a silent clip to 1.0. Deliberately tighter
+           than the RS03's +/-4*pi while kp and kd are unknown; this shaft has legitimately
+           been driven to 5 rad before, so raise it when the gains are settled.
+           Velocity and effort command ranges are left at the full CAN range. -->
+      <param name="command_position_min">-1.0</param>
+      <param name="command_position_max">1.0</param>
+
+      <!-- All three command interfaces are required: the driver rejects a partial set,
+           even though only position is claimed by a controller at first. -->
+      <command_interface name="position"/>
+      <command_interface name="velocity"/>
+      <command_interface name="effort"/>
+
+      <!-- position, velocity and effort are required. temperature and fault are optional
+           and exported here on purpose: temperature as its OWN interface is what finally
+           separates it from velocity, which is the exact field pair that was conflated by
+           the ABI mismatch in the retired stack. -->
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+      <state_interface name="temperature"/>
+      <state_interface name="fault"/>
+    </joint>
+  </ros2_control>
+
+</robot>

@@ -1,0 +1,91 @@
+# DIAGNOSTIC rig: ONE motor, pairing with urdf/bench_1motor_rs2.urdf, driven by the
+# vendored robstride_ros2 stack rather than the retired robstride_hardware plugin.
+#
+# The joints list in each controller must match that URDF's ros2_control block, or the
+# controller requires an interface the hardware never exports and activation fails.
+# The motor id is set in the URDF (can_id), not here.
+#
+# Deliberately separate from controllers.yaml:
+#   - this runs in its own controller_manager, because the MuJoCo component already
+#     exports left_hip_pitch/* and two components cannot export the same interface key
+#   - the serial bus is only validated at 100 Hz, not 500
+/bench/controller_manager:
+  ros__parameters:
+    update_rate: 200
+
+    # Hold the hardware in UNCONFIGURED at startup, so launching does not energize the
+    # motor. The name here is the <ros2_control name="..."> attribute, NOT the plugin
+    # class, and it changed with the stack: it is now robstride_system, where the old
+    # rig said RobstrideSystem. A mismatch is silent, and the consequence of a silent
+    # mismatch is a motor that energizes the moment you launch.
+    #
+    # What each transition now does, under this stack:
+    #   configure  -> opens the CAN transport and waits for robstride_can_bridge to be
+    #                 present on both topics. De-energized; shafts stay free.
+    #   activate   -> clears faults, writes the 0x7028 watchdog and run mode 0, confirms
+    #                 both by read-back, then ENABLES and confirms a motion command.
+    #   deactivate -> sends zero then stop commands to the motor.
+    # The old comment here claimed on_configure() energizes the motors. That was wrong
+    # even for the old stack after the 2026-11-12 lifecycle split, and it is wrong now.
+    hardware_components_initial_state:
+      unconfigured:
+        - robstride_system
+
+/bench/joint_state_broadcaster:
+  ros__parameters:
+    type: joint_state_broadcaster/JointStateBroadcaster
+    # Publish to /bench/joint_state_broadcaster/joint_states instead of /joint_states, so
+    # the bench rig's joints do not interleave with the sim's 6 on one topic.
+    # sim_mirror.py cannot tell them apart by name, both carry left_hip_pitch, so this
+    # separation is what makes the mirroring correct rather than merely tidy.
+    #
+    # NOTE this broadcaster publishes position, velocity and effort only. The URDF also
+    # exports temperature and fault, which do NOT appear on a JointState message; read
+    # those with `ros2 control list_hardware_interfaces -c /bench/controller_manager`.
+    # That matters because temperature is the field that was conflated with velocity by
+    # the retired stack's ABI mismatch, so it is the one worth reading directly.
+    use_local_topics: true
+
+# ONE of the three command controllers below may be active at a time, per joint. The
+# driver validates this and refuses the switch with "joint '<name>' would have multiple
+# active command interfaces", so a mistake here fails loudly at switch time rather than
+# fighting itself on the motor.
+#
+# Names are kept identical to the old rig on purpose, so goto_position.py and
+# sim_mirror.py keep working against /bench/position_controller/commands with no edit.
+
+# Streams a 1-element position target in radians, in URDF joint order:
+#   ros2 topic pub /bench/position_controller/commands std_msgs/msg/Float64MultiArray \
+#     "data: [0.0]"
+# Enforced against command_position_min/max in the URDF (+/-1.0 rad for now). The driver
+# REJECTS an out of range value rather than clamping it.
+/bench/position_controller:
+  ros__parameters:
+    type: forward_command_controller/ForwardCommandController
+    interface_name: position
+    joints:
+      - left_hip_pitch
+
+# Velocity target in rad/s. Untested on this rig as of 2026-12-05; declared so it can be
+# switched to without editing config. Range is the full RS03 CAN range, +/-20 rad/s,
+# because no command_velocity_min/max is set in the URDF.
+/bench/velocity_controller:
+  ros__parameters:
+    type: forward_command_controller/ForwardCommandController
+    interface_name: velocity
+    joints:
+      - left_hip_pitch
+
+# Torque target in Nm, and the reason this migration is worth doing: it is the path to
+# running wbc_node's torques on hardware, which the old stack never had.
+#
+# TREAT THIS AS DANGEROUS UNTIL PROVEN. Range is the full RS03 CAN range, +/-60 Nm, since
+# no command_effort_min/max is set in the URDF, and a torque command on a loose bench
+# motor accelerates it with nothing to push against. Set command_effort_min/max in the
+# URDF to something small before the first switch to this controller.
+/bench/effort_controller:
+  ros__parameters:
+    type: forward_command_controller/ForwardCommandController
+    interface_name: effort
+    joints:
+      - left_hip_pitch

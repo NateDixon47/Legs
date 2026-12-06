@@ -48,6 +48,8 @@ class wbc_controller_node : public rclcpp::Node{
                     stance_ = (msg.data == 0) ? legs::Side::Left : legs::Side::Right;
                     log_stance_ = (stance_ == legs::Side::Left) ? 0 : 1;
                     });
+            height_sub_ = this->create_subscription<std_msgs::msg::Float64>("/height_des", 10,
+                 [this](const std_msgs::msg::Float64 &msg) {z_target_ = msg.data; });
 
             std::string mjcf = this->declare_parameter<std::string>("mjcf_path", "");
             model_ = std::make_unique<dynamics::RobotModel>(mjcf);
@@ -373,6 +375,9 @@ class wbc_controller_node : public rclcpp::Node{
         rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr js_subscriber_;
         rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
         rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr stance_sub_;
+        rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr height_sub_;
+
+
 
         std::unique_ptr<dynamics::RobotModel> model_;
         std::unique_ptr<control::WholeBodyController> wbc_;

@@ -8,16 +8,21 @@ UNCONFIGURED (see bench_controllers.yaml) and the controllers are loaded inactiv
 because a controller cannot claim interfaces from a component that is not configured.
 Bring it up by hand:
 
-  ros2 control list_hardware_components           # plugin loaded? still unconfigured?
-  ros2 control set_hardware_component_state RobstrideSystem inactive   # motors enable HERE
-  ros2 control set_hardware_component_state RobstrideSystem active
-  ros2 control switch_controllers --activate joint_state_broadcaster position_controller
-  ros2 topic echo /joint_states --once            # read where the shafts actually are
+Everything here lives under the /bench namespace, so every ros2 control call needs
+-c /bench/controller_manager -- otherwise it talks to the simulator's manager, which is
+also called /controller_manager:
+
+  export CM="-c /bench/controller_manager"
+  ros2 control list_hardware_components $CM        # plugin loaded? still unconfigured?
+  ros2 control set_hardware_component_state $CM RobstrideSystem inactive   # link up, motors OFF
+  ros2 control set_hardware_component_state $CM RobstrideSystem active     # motors enable HERE
+  ros2 control switch_controllers $CM --activate joint_state_broadcaster position_controller
+  ros2 topic echo /bench/joint_state_broadcaster/joint_states --once
 
 Then command a small move, starting from those measured angles rather than zero
 (radians, in URDF joint order):
 
-  ros2 topic pub /position_controller/commands std_msgs/msg/Float64MultiArray \
+  ros2 topic pub /bench/position_controller/commands std_msgs/msg/Float64MultiArray \
     "data: [<current_hip>, <current_knee>]"
 
 Before launching: nothing else may hold the port (close the RobStride GUI), brltty
@@ -28,7 +33,13 @@ import os
 
 from launch import LaunchDescription
 from launch.actions import OpaqueFunction
-from launch.substitutions import Command, FindExecutable, PathJoinSubstitution
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import (
+    Command,
+    FindExecutable,
+    LaunchConfiguration,
+    PathJoinSubstitution,
+)
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue, ParameterFile
 from launch_ros.substitutions import FindPackageShare
@@ -37,11 +48,20 @@ from launch_ros.substitutions import FindPackageShare
 def launch_setup(context, *args, **kwargs):
     pkg = FindPackageShare("legs_description")
 
+    # rig:=2motor (normal) or rig:=1motor (diagnostic, one motor only -- see
+    # urdf/bench_1motor.urdf for why). Selects the URDF and the controller config
+    # together; they must agree on the joint list.
+    rig = LaunchConfiguration("rig").perform(context)
+    urdf_name = "bench_1motor.urdf" if rig == "1motor" else "bench_2motor.urdf"
+    cfg_name = (
+        "bench_1motor_controllers.yaml" if rig == "1motor" else "bench_controllers.yaml"
+    )
+
     robot_description_content = Command(
         [
             PathJoinSubstitution([FindExecutable(name="xacro")]),
             " ",
-            PathJoinSubstitution([pkg, "urdf", "bench_2motor.urdf"]),
+            PathJoinSubstitution([pkg, "urdf", urdf_name]),
         ]
     )
     robot_description = {
@@ -50,12 +70,13 @@ def launch_setup(context, *args, **kwargs):
         )
     }
 
-    controllers = PathJoinSubstitution([pkg, "config", "bench_controllers.yaml"])
+    controllers = PathJoinSubstitution([pkg, "config", cfg_name])
 
     return [
         Node(
             package="robot_state_publisher",
             executable="robot_state_publisher",
+            namespace="bench",
             output="both",
             parameters=[robot_description],
         ),
@@ -63,12 +84,17 @@ def launch_setup(context, *args, **kwargs):
         Node(
             package="controller_manager",
             executable="ros2_control_node",
+            # Namespaced because bringup.launch.py's MuJoCo node is ALSO called
+            # /controller_manager, and so are its controllers. Without this the two
+            # managers share node names and service calls land on whichever answers.
+            namespace="bench",
             emulate_tty=True,
             output="both",
             parameters=[ParameterFile(controllers)],
-            # On Humble the controller_manager reads the URDF from /robot_description.
+            # On Humble the controller_manager reads the URDF from /robot_description;
+            # relative here so it resolves to /bench/robot_description.
             remappings=(
-                [("~/robot_description", "/robot_description")]
+                [("~/robot_description", "robot_description")]
                 if os.environ.get("ROS_DISTRO") == "humble"
                 else []
             ),
@@ -78,10 +104,13 @@ def launch_setup(context, *args, **kwargs):
         Node(
             package="controller_manager",
             executable="spawner",
+            namespace="bench",
             arguments=[
                 "joint_state_broadcaster",
                 "position_controller",
                 "--inactive",
+                "--controller-manager",
+                "/bench/controller_manager",
                 "--param-file",
                 controllers,
             ],
@@ -91,4 +120,14 @@ def launch_setup(context, *args, **kwargs):
 
 
 def generate_launch_description():
-    return LaunchDescription([OpaqueFunction(function=launch_setup)])
+    return LaunchDescription(
+        [
+            DeclareLaunchArgument(
+                "rig",
+                default_value="2motor",
+                choices=["1motor", "2motor"],
+                description="1motor runs the single-motor diagnostic rig",
+            ),
+            OpaqueFunction(function=launch_setup),
+        ]
+    )

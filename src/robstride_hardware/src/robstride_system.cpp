@@ -54,16 +54,47 @@ RobstrideSystem::on_init(const hardware_interface::HardwareInfo & info)
 
 
 hardware_interface::CallbackReturn RobstrideSystem::on_configure(const rclcpp_lifecycle::State &) {
+    // Opens the port, starts the receive thread and sets the run mode. Leaves the motors
+    // de-energized: enabling is on_activate's job.
     if (!motor_interface_->initialize()) {
         RCLCPP_ERROR(rclcpp::get_logger(info_.name), "Failed to initialize the motors.");
         return hardware_interface::CallbackReturn::ERROR;
     }
 
-    // initialize() leaves every motor enabled and holding its current position. Seed the state
-    // and command vectors from that position so the first write() after activation re-sends
-    // where the shaft already is.
+    // Publish real angles while inactive. commands_ stays NaN until on_activate, so write()
+    // sends nothing in the meantime.
     if (!motor_interface_->update_motor_state()) {
         RCLCPP_ERROR(rclcpp::get_logger(info_.name), "Failed to read the initial motor state.");
+        return hardware_interface::CallbackReturn::ERROR;
+    }
+
+    const auto & states = motor_interface_->get_motor_state();
+    for (size_t i = 0; i < states.size(); i++) {
+        position_[i] = states[i].position;
+        velocity_[i] = states[i].velocity;
+        effort_[i] = states[i].torque;
+    }
+
+    return hardware_interface::CallbackReturn::SUCCESS;
+}
+
+
+// ============================================================
+// ACTIVATE HARDWARE
+// ============================================================
+
+hardware_interface::CallbackReturn RobstrideSystem::on_activate(const rclcpp_lifecycle::State &) {
+    // THIS ENERGIZES THE MOTORS. enable_motors() sets each LOC_REF to the measured angle
+    // first, so enabling does not move the shaft.
+    if (!motor_interface_->enable_motors()) {
+        RCLCPP_ERROR(rclcpp::get_logger(info_.name), "Failed to enable the motors.");
+        return hardware_interface::CallbackReturn::ERROR;
+    }
+
+    // Seed the commands here rather than in on_configure, so they cannot go stale: the first
+    // write() after this re-sends exactly where the shaft is right now.
+    if (!motor_interface_->update_motor_state()) {
+        RCLCPP_ERROR(rclcpp::get_logger(info_.name), "Failed to read the motor state on activation.");
         return hardware_interface::CallbackReturn::ERROR;
     }
 
@@ -79,21 +110,20 @@ hardware_interface::CallbackReturn RobstrideSystem::on_configure(const rclcpp_li
 }
 
 
-// I don't think I need this since everything is done in initialize()
-// hardware_interface::CallbackReturn
-// RobstrideSystem::on_activate(const rclcpp_lifecycle::State &)
-// {
-//     // Verify hardware is ready
-//     // Reset command buffers to safe values
-//     // Enable motors
+// ============================================================
+// DEACTIVATE HARDWARE
+// ============================================================
 
-//     return hardware_interface::CallbackReturn::SUCCESS;
-// }
-
-
-//Everything deactivates with the destructor
 hardware_interface::CallbackReturn RobstrideSystem::on_deactivate(const rclcpp_lifecycle::State &) {
-    // Disable motors safely
+    // Disable motors safely. The port and receive thread stay up, so on_activate can
+    // re-energize without a full re-configure.
+    if (!motor_interface_->shutdown()) {
+        RCLCPP_ERROR(rclcpp::get_logger(info_.name), "Failed to disable one or more motors.");
+        return hardware_interface::CallbackReturn::ERROR;
+    }
+
+    // Back to NaN: nothing may be sent again until on_activate re-seeds from measurement.
+    commands_.assign(commands_.size(), std::numeric_limits<double>::quiet_NaN());
 
     return hardware_interface::CallbackReturn::SUCCESS;
 }
@@ -145,6 +175,10 @@ hardware_interface::return_type RobstrideSystem::read(const rclcpp::Time &,const
     // update_motor_state() is the call that copies Motor::get_status() into the cached vector.
     // get_motor_state() on its own just hands back whatever was there last time.
     if (!motor_interface_->update_motor_state()) {
+        // Reporting ERROR makes the resource manager drop this component's interfaces, so
+        // say which call failed -- otherwise it only shows up as interfaces going
+        // [unavailable] and a controller switch being rejected much later.
+        RCLCPP_ERROR(rclcpp::get_logger(info_.name), "read(): update_motor_state() failed.");
         return hardware_interface::return_type::ERROR;
     }
 
@@ -178,6 +212,11 @@ hardware_interface::return_type RobstrideSystem::write(const rclcpp::Time &, con
     if (!motor_interface_->write_commands(commands_)) {
         // Either the frame never went out, or ERR_OVERRUN - in which case the SDK has already
         // called stop() on that motor and it stays disabled until initialize() runs again.
+        // Reporting ERROR makes the resource manager drop this component's interfaces, which
+        // otherwise surfaces only as a rejected controller switch; see the SDK's own stderr
+        // line just above this one for which motor and which failure.
+        RCLCPP_ERROR(rclcpp::get_logger(info_.name),
+                     "write(): write_commands() failed; this component is being torn down.");
         return hardware_interface::return_type::ERROR;
     }
 
