@@ -1,0 +1,93 @@
+# Per-joint position PID gains for the MuJoCo plugin, for the position-mode leg
+# bench test. Loaded via the pids_config_file hardware param in legs_feet.urdf.
+#
+# WHY THESE EXIST AT ALL: bipedal.xml's actuators are <motor ctrlrange="-60 60">,
+# i.e. pure torque. The plugin handles a POSITION command interface on a torque
+# actuator by running its own PID and writing the result to ctrl
+# (mujoco_system_interface.cpp:962-965: error = command - qpos, ctrl = pid(error)).
+# So the MJCF needs no <position> actuators and bipedal.xml is not touched -- which
+# also avoids the duplicate-actuator-name collision that adding a <position> block
+# alongside the existing <motor> block would cause.
+#
+# This is the RIGHT structure for sim-to-hardware comparison, not a workaround: a
+# position command entering a PD that produces a torque is exactly what the RS03
+# does internally in run mode 0. The plugin's p/d and the motor's kp/kd are the
+# same quantity, so this file is where the identified motor gains will eventually
+# land. They are NOT numerically comparable yet -- the RS03's kp 400 / kd 2 are in
+# undocumented internal units and the N.m conversion is still unknown, because
+# sine_probe.py does not log effort.
+#
+# p = 150.0 is carried over from the <position kp="150" dampratio="1.0"> block
+# commented out at bipedal.xml:146, i.e. the gain already chosen for this robot.
+#
+# d is NOT guessed. dampratio=1.0 means MuJoCo derives critical damping from the
+# actual joint inertia, so each d below is 2*sqrt(p * M_jj) using M_jj measured
+# from the mass matrix at the bench home pose (yaw -0.125, pitch -0.9, knee 1.60):
+#
+#   joint                M_jj      d       tau_grav    droop = tau/p
+#   right_hip_yaw     0.09323    7.479      0.0463 Nm    0.00031 rad
+#   right_hip_pitch   0.07791    6.837     -2.7348 Nm   -0.01823 rad  (1.04 deg)
+#   right_knee        0.00684    2.026      0.4038 Nm    0.00269 rad
+#
+# The left-leg values are the mirror poses and so share the same inertias.
+#
+# i = 0.0 deliberately. The droop column is the steady-state gravity sag a pure P
+# term leaves, and integral action is the obvious way to remove it -- but the real
+# motor has no integrator in run mode 0, so adding one here would make the sim
+# track BETTER than the hardware can and invalidate the comparison. Leave the sag
+# in; it is a real effect worth measuring on both sides.
+#
+# u_clamp is +/-60 N.m to match both <motor ctrlrange="-60 60"> and the RS03's own
+# limit, so neither side can command a torque the other could not.
+/**:
+  ros__parameters:
+    pid_gains:
+      position:
+        left_hip_yaw:
+          p: 150.0
+          i: 0.0
+          d: 7.479
+          u_clamp_max: 60.0
+          u_clamp_min: -60.0
+          i_clamp_max: 0.0
+          i_clamp_min: 0.0
+        left_hip_pitch:
+          p: 150.0
+          i: 0.0
+          d: 6.837
+          u_clamp_max: 60.0
+          u_clamp_min: -60.0
+          i_clamp_max: 0.0
+          i_clamp_min: 0.0
+        left_knee:
+          p: 150.0
+          i: 0.0
+          d: 2.026
+          u_clamp_max: 60.0
+          u_clamp_min: -60.0
+          i_clamp_max: 0.0
+          i_clamp_min: 0.0
+        right_hip_yaw:
+          p: 150.0
+          i: 0.0
+          d: 7.479
+          u_clamp_max: 60.0
+          u_clamp_min: -60.0
+          i_clamp_max: 0.0
+          i_clamp_min: 0.0
+        right_hip_pitch:
+          p: 150.0
+          i: 0.0
+          d: 6.837
+          u_clamp_max: 60.0
+          u_clamp_min: -60.0
+          i_clamp_max: 0.0
+          i_clamp_min: 0.0
+        right_knee:
+          p: 150.0
+          i: 0.0
+          d: 2.026
+          u_clamp_max: 60.0
+          u_clamp_min: -60.0
+          i_clamp_max: 0.0
+          i_clamp_min: 0.0

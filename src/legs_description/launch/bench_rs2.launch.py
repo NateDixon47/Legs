@@ -104,11 +104,13 @@ def launch_setup(context, *args, **kwargs):
     port = LaunchConfiguration("port")
     bridge = LaunchConfiguration("bridge")
 
-    # Only the single-motor rig exists under this stack so far. A 2motor variant needs a
-    # second <joint> block in the URDF and a second entry in each controller's joints
-    # list; add a rig argument here the way bench_2motor.launch.py does when it does.
-    urdf_name = "bench_1motor_rs2.urdf"
-    cfg_name = "bench_1motor_rs2_controllers.yaml"
+    # rig:=3motor (the assembled right leg on the test stand, CAN ids 2/3/4) or
+    # rig:=1motor (the single-motor diagnostic rig). Selects the URDF and the controller
+    # config TOGETHER; they must agree on the joint list and its order, so they are never
+    # chosen independently.
+    rig = LaunchConfiguration("rig").perform(context)
+    urdf_name = f"bench_{rig}_rs2.urdf"
+    cfg_name = f"bench_{rig}_rs2_controllers.yaml"
 
     robot_description_content = Command(
         [
@@ -193,9 +195,36 @@ def generate_launch_description():
     return LaunchDescription(
         [
             DeclareLaunchArgument(
+                "rig",
+                default_value="3motor",
+                choices=["1motor", "3motor"],
+                description=(
+                    "3motor is the assembled right leg (CAN ids 2/3/4); 1motor is the "
+                    "single-motor diagnostic rig"
+                ),
+            ),
+            DeclareLaunchArgument(
                 "port",
-                default_value="/dev/ttyUSB0",
-                description="Serial device of the RobStride USB-CAN adapter",
+                # NOT /dev/ttyUSB0. The kernel hands out ttyUSBn in attach order, so
+                # unplugging the adapter, or any USB hiccup, can bring it back as ttyUSB1
+                # and every launch afterwards opens a device that is not there. That failed
+                # silently on 2026-12-06: the bridge held a dead handle, reported
+                # "tx 0 rejected 0" and no CAN traffic moved, with nothing in any log
+                # saying the port was wrong.
+                #
+                # This by-id path follows the adapter instead of the enumeration order. It
+                # is built from vendor and product only, because the CH340 reports
+                # SerialNumber=0, so it is NOT unique if two of these adapters are ever
+                # plugged in at once. With two, use the by-path form, which names the
+                # physical USB socket rather than the device:
+                #   /dev/serial/by-path/pci-0000:00:14.0-usb-0:2:1.0-port0
+                default_value=(
+                    "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
+                ),
+                description=(
+                    "Serial device of the RobStride USB-CAN adapter. Defaults to the "
+                    "stable by-id path rather than /dev/ttyUSB0, which moves on replug"
+                ),
             ),
             DeclareLaunchArgument(
                 "bridge",

@@ -17,11 +17,48 @@
 // Topic parameter names deliberately match the hardware component's own params, so the
 // URDF and this node can be read side by side. They are named from the DRIVER's point of
 // view: can_tx_topic is what the driver transmits on, which is this node's input.
+//
+// TRANSMIT PACING, and why this node is no longer a straight pass-through.
+//
+// The adapter silently drops REPLIES when commands are transmitted closer together than
+// about 1.5 ms. Measured 2026-12-06 against the three-motor right leg (ids 2/3/4), at
+// 100 Hz per motor, motors de-energized, 2 s per point:
+//
+//     gap between frames | replies delivered
+//     0.00 ms            | 66.7%     <- the driver's natural burst
+//     0.50 ms            | 75.2%
+//     1.00 ms            | 85.5%
+//     1.25 ms            | 97.7%
+//     1.50 ms            | 100.0%
+//
+// This is NOT bandwidth. 1.5 ms per frame is ~667 frames/s, where 17-byte AT frames at
+// 921600 baud allow ~6776; the link sits near 20% utilisation and still loses frames.
+// Commanding one motor at a time delivers ~100% at any rate, so the loss only appears
+// when several frames go out back to back.
+//
+// Left unpaced it breaks activation outright. The driver's enable_and_confirm_all() sends
+// three enables inside ~1 ms, one is dropped, that motor never leaves Reset, and
+// on_activate fails with "Not all motors entered Run mode". WHICH motor fails is random,
+// so it reads like a different dead motor on every attempt, and the driver's retry does
+// not recover it. The same mechanism makes write_and_confirm_parameter() need a retry on
+// its first read, because the write and the read are also sent back to back.
+//
+// So on_tx() no longer transmits. It converts and queues; a dedicated thread drains the
+// queue no faster than min_tx_gap_us. Pacing here rather than in the driver fixes every
+// caller at once, including diagnostic scripts, and keeps the vendored driver untouched.
+//
+// The cost is latency: a three-joint command burst now takes ~3 ms to leave, on top of
+// the ~3.7 ms round trip already measured. The ceiling it implies is 1/(N * 1.5 ms), so
+// 222 Hz for 3 motors and only 56 Hz for 12 - a real constraint on the full robot, and a
+// property of this adapter rather than of the motors or the CAN wire.
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -83,6 +120,21 @@ public:
     // empty case sleeps; see rx_loop().
     rx_poll_us_ = declare_parameter<int>("rx_poll_us", 200);
 
+    // Minimum interval between two transmitted frames. 1500 us is the measured floor
+    // for 100% reply delivery (see the table at the top of this file); 1250 gave 97.7%,
+    // which is not good enough when a single dropped enable fails activation. Raise it if
+    // a different adapter turns out to be slower. Setting it to 0 restores the old
+    // unpaced behaviour, which is useful only for reproducing the fault.
+    min_tx_gap_us_ = declare_parameter<int>("min_tx_gap_us", 1500);
+
+    // Frames waiting to be transmitted. At 150 Hz x 3 motors the driver offers 450
+    // frames/s against a paced capacity of ~667, so this queue should sit near zero and a
+    // nonzero tx_depth_peak in the stats line means the commanded rate is too high for
+    // the adapter. 64 frames is ~96 ms of backlog at the 1.5 ms gap: deep enough to
+    // absorb the activation burst, shallow enough that a sustained overload is capped at
+    // ~96 ms of staleness instead of growing without bound.
+    tx_queue_max_ = static_cast<size_t>(declare_parameter<int>("tx_queue_max", 64));
+
     // 0 disables the periodic counter log.
     const double stats_period_s = declare_parameter<double>("stats_period_s", 5.0);
 
@@ -105,6 +157,16 @@ public:
     RCLCPP_INFO(get_logger(), "  publishing   %s  (motors -> driver)", rx_topic.c_str());
     RCLCPP_INFO(get_logger(), "  QoS reliable/volatile, depth %d; rx poll %d us",
       qos_depth, rx_poll_us_);
+    if (min_tx_gap_us_ > 0) {
+      RCLCPP_INFO(get_logger(),
+        "  transmit paced at >= %d us between frames (%.0f frames/s ceiling, "
+        "%.0f Hz for 3 motors); queue %zu",
+        min_tx_gap_us_, 1e6 / min_tx_gap_us_, 1e6 / (3.0 * min_tx_gap_us_), tx_queue_max_);
+    } else {
+      RCLCPP_WARN(get_logger(),
+        "  transmit pacing DISABLED (min_tx_gap_us 0): the adapter will drop replies on "
+        "any multi-frame burst and activation will fail at random");
+    }
   }
 
   ~CanBridge() override
@@ -135,13 +197,20 @@ public:
 
     running_ = true;
     rx_thread_ = std::thread([this]() {this->rx_loop();});
-    RCLCPP_INFO(get_logger(), "port open, receive thread running");
+    tx_thread_ = std::thread([this]() {this->tx_loop();});
+    RCLCPP_INFO(get_logger(), "port open, receive and transmit threads running");
     return true;
   }
 
   void stop()
   {
     running_ = false;
+    // The transmit thread blocks on the condition variable, so waking it is required or
+    // the join below waits for its timeout.
+    tx_cv_.notify_all();
+    if (tx_thread_.joinable()) {
+      tx_thread_.join();
+    }
     if (rx_thread_.joinable()) {
       rx_thread_.join();
     }
@@ -174,17 +243,99 @@ private:
     frame.can_dlc = msg->dlc > 8 ? 8 : msg->dlc;
     std::memcpy(frame.data, msg->data.data(), 8);
 
-    const robstride::Result r = port_->transmit(frame);
-    if (r == robstride::Result::SUCCESS) {
-      ++tx_ok_;
-      return;
-    }
+    // Queued, not transmitted: the adapter drops replies if frames follow each other
+    // too closely, so tx_loop() is what paces them onto the wire. See the header.
+    {
+      std::lock_guard<std::mutex> lock(tx_mutex_);
 
-    // ERR_WRITE_FAILED here is a short write, which leaves the adapter mid-frame. It
-    // resynchronises on the next 'A','T' pair, so the stream recovers on its own, but a
-    // nonzero count means the serial link is saturated and is worth knowing about.
-    ++tx_failed_;
-    last_tx_error_ = r;
+      // Full queue means the driver is offering frames faster than the adapter can take
+      // them. Drop the OLDEST rather than refusing the newest: for a control stream the
+      // freshest command is the one worth sending, and bounding the queue bounds the
+      // staleness of whatever does go out. Either choice loses a frame, which is why
+      // tx_dropped_ is reported loudly rather than counted quietly.
+      if (tx_queue_.size() >= tx_queue_max_) {
+        tx_queue_.pop_front();
+        ++tx_dropped_;
+      }
+      tx_queue_.push_back(frame);
+      if (tx_queue_.size() > tx_depth_peak_) {
+        tx_depth_peak_ = tx_queue_.size();
+      }
+    }
+    tx_cv_.notify_one();
+  }
+
+  // Drains the transmit queue, never faster than min_tx_gap_us between frames.
+  //
+  // The slot is measured from the moment the previous transmit STARTED, so the gap is the
+  // interval between frames entering the adapter rather than the time spent in
+  // transmit(). After an idle period next_slot_ is already in the past and the first
+  // frame goes out with no added delay; only back-to-back frames are spaced.
+  //
+  // transmit() runs here while receive() runs on rx_thread_. That concurrency is not new:
+  // transmit() was previously called from the executor thread against the same
+  // SerialTransport, so the two directions have always overlapped.
+  void tx_loop()
+  {
+    const auto gap = std::chrono::microseconds(min_tx_gap_us_);
+    auto next_slot = std::chrono::steady_clock::now();
+
+    while (running_) {
+      struct can_frame frame {};
+      {
+        std::unique_lock<std::mutex> lock(tx_mutex_);
+        // The timeout is what lets this thread notice running_ going false even if
+        // notify_all() is missed; stop() notifies as well, so this is a backstop.
+        tx_cv_.wait_for(
+          lock, std::chrono::milliseconds(50),
+          [this]() {return !tx_queue_.empty() || !running_;});
+        if (!running_) {
+          break;
+        }
+        if (tx_queue_.empty()) {
+          continue;
+        }
+        frame = tx_queue_.front();
+        tx_queue_.pop_front();
+      }
+
+      const auto before = std::chrono::steady_clock::now();
+      if (before < next_slot) {
+        std::this_thread::sleep_for(next_slot - before);
+      }
+
+      const auto sent_at = std::chrono::steady_clock::now();
+      const robstride::Result r = port_->transmit(frame);
+      next_slot = sent_at + gap;
+
+      // Achieved spacing, so the stats line reports what the wire actually saw rather
+      // than what was requested. sleep_for only guarantees a lower bound, so the mean
+      // runs slightly above min_tx_gap_us; a mean far above it means this thread is being
+      // starved and the real ceiling is lower than configured.
+      if (last_tx_at_.time_since_epoch().count() != 0) {
+        const auto d = std::chrono::duration_cast<std::chrono::microseconds>(
+          sent_at - last_tx_at_).count();
+        if (d < 1000000) {           // ignore idle gaps; they are not pacing
+          tx_gap_sum_us_ += static_cast<uint64_t>(d);
+          ++tx_gap_n_;
+          if (tx_gap_min_us_ == 0 || static_cast<uint64_t>(d) < tx_gap_min_us_) {
+            tx_gap_min_us_ = static_cast<uint64_t>(d);
+          }
+        }
+      }
+      last_tx_at_ = sent_at;
+
+      if (r == robstride::Result::SUCCESS) {
+        ++tx_ok_;
+        continue;
+      }
+
+      // ERR_WRITE_FAILED here is a short write, which leaves the adapter mid-frame. It
+      // resynchronises on the next 'A','T' pair, so the stream recovers on its own, but a
+      // nonzero count means the serial link is saturated and is worth knowing about.
+      ++tx_failed_;
+      last_tx_error_ = r;
+    }
   }
 
   // ------------------------------------------------------------------- receive
@@ -261,6 +412,25 @@ private:
       RCLCPP_WARN(get_logger(), "  receive errors, last was %s", result_name(last_rx_error_));
       last_reported_rx_failed_ = rx_failed_.load();
     }
+    // Pacing health. tx_depth_peak is the headroom indicator: it should sit at a handful
+    // of frames (the activation burst) and return to near zero. A rising peak, or any
+    // tx_dropped, means the commanded rate exceeds what the adapter can carry - lower
+    // controller_manager's update_rate rather than lowering min_tx_gap_us, because the
+    // gap is a property of the adapter and shortening it brings the silent reply loss
+    // straight back.
+    if (tx_gap_n_ > 0) {
+      RCLCPP_INFO(get_logger(),
+        "  tx pacing: mean gap %.2f ms, min %.2f ms, queue peak %zu, dropped %lu",
+        (static_cast<double>(tx_gap_sum_us_) / tx_gap_n_) / 1000.0,
+        tx_gap_min_us_ / 1000.0, tx_depth_peak_, tx_dropped_.load());
+    }
+    if (tx_dropped_.load() > last_reported_tx_dropped_) {
+      RCLCPP_WARN(get_logger(),
+        "  transmit queue overflowed: %lu frames dropped. The driver is commanding faster "
+        "than %.0f frames/s; reduce update_rate",
+        tx_dropped_.load(), min_tx_gap_us_ > 0 ? 1e6 / min_tx_gap_us_ : 0.0);
+      last_reported_tx_dropped_ = tx_dropped_.load();
+    }
     if (rx_odd_dlc_.load() > 0) {
       RCLCPP_WARN(get_logger(), "  %lu frames with dlc != 8; the driver discards those",
         rx_odd_dlc_.load());
@@ -273,6 +443,8 @@ private:
 
   std::string port_name_;
   int rx_poll_us_ = 200;
+  int min_tx_gap_us_ = 1500;
+  size_t tx_queue_max_ = 64;
 
   std::shared_ptr<robstride::SerialTransport> port_;
   rclcpp::Subscription<can_msgs::msg::Frame>::SharedPtr sub_;
@@ -280,11 +452,27 @@ private:
   rclcpp::TimerBase::SharedPtr stats_timer_;
 
   std::thread rx_thread_;
+  std::thread tx_thread_;
   std::atomic<bool> running_ {false};
+
+  // Guards tx_queue_ and tx_depth_peak_ only. Everything the transmit thread reports is
+  // either atomic or touched solely by that thread.
+  std::mutex tx_mutex_;
+  std::condition_variable tx_cv_;
+  std::deque<struct can_frame> tx_queue_;
+  size_t tx_depth_peak_ = 0;
+
+  // Transmit-thread-local pacing measurements; read by report() on the executor thread,
+  // which is a benign race on counters that only ever grow.
+  std::chrono::steady_clock::time_point last_tx_at_ {};
+  uint64_t tx_gap_sum_us_ = 0;
+  uint64_t tx_gap_n_ = 0;
+  uint64_t tx_gap_min_us_ = 0;
 
   std::atomic<uint64_t> tx_ok_ {0};
   std::atomic<uint64_t> tx_failed_ {0};
   std::atomic<uint64_t> tx_rejected_ {0};
+  std::atomic<uint64_t> tx_dropped_ {0};
   std::atomic<uint64_t> rx_ok_ {0};
   std::atomic<uint64_t> rx_failed_ {0};
   std::atomic<uint64_t> rx_odd_dlc_ {0};
@@ -292,6 +480,7 @@ private:
   std::atomic<robstride::Result> last_tx_error_ {robstride::Result::SUCCESS};
   std::atomic<robstride::Result> last_rx_error_ {robstride::Result::SUCCESS};
   uint64_t last_reported_tx_failed_ = 0;
+  uint64_t last_reported_tx_dropped_ = 0;
   uint64_t last_reported_rx_failed_ = 0;
 };
 

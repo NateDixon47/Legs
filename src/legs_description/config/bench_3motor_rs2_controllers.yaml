@@ -1,0 +1,117 @@
+# THREE-MOTOR RIG: the assembled right leg on the test stand, pairing with
+# urdf/bench_3motor_rs2.urdf, driven by the vendored robstride_ros2 stack.
+#
+# The joints list in each controller must match that URDF's ros2_control block IN ORDER,
+# for two separate reasons:
+#   - a name the hardware never exports makes activation fail outright, loudly
+#   - the ORDER defines the index order of the Float64MultiArray on .../commands, and a
+#     permuted order fails SILENTLY: every command is accepted, in range, and sends the
+#     leg somewhere you did not ask for. leg_bench_node's `joints` parameter must be given
+#     this same order.
+# The motor ids (2, 3, 4) are set in the URDF as can_id, not here.
+/bench/controller_manager:
+  ros__parameters:
+    # 200 Hz, matching the rate everything on this bus has been characterised at. Three
+    # motors at 200 Hz is 1200 frames/s = 20.4 kB/s = 22% of the 921600 baud serial link,
+    # so there is ample headroom; 500 Hz would be 55%, feasible but with no margin for
+    # retries. Raise only after a full trajectory run completes cleanly at 200.
+    #
+    # Whatever is set here must also be set as leg_bench_node's `rate`, or the reference
+    # arrives as a staircase relative to the loop reading it.
+    update_rate: 200
+
+    # Hold the hardware in UNCONFIGURED at startup, so launching does not energize three
+    # motors attached to an assembled leg. The name is the <ros2_control name="...">
+    # attribute, NOT the plugin class. A mismatch is silent, and the consequence of a
+    # silent mismatch is a leg that goes live the moment you launch.
+    #
+    # What each transition does:
+    #   configure  -> opens the CAN transport and waits for robstride_can_bridge on both
+    #                 topics. De-energized; the leg still hangs free.
+    #   activate   -> clears faults, writes the 0x7028 watchdog and run mode 0, confirms
+    #                 both by read-back, then ENABLES and confirms a motion command.
+    #                 THE LEG BECOMES STIFF HERE, holding wherever it currently sits.
+    #   deactivate -> sends zero then stop commands. The leg goes limp and will fall to
+    #                 the hanging pose, so support it or expect it to swing.
+    hardware_components_initial_state:
+      unconfigured:
+        - robstride_system
+
+/bench/joint_state_broadcaster:
+  ros__parameters:
+    type: joint_state_broadcaster/JointStateBroadcaster
+    # Publish to /bench/joint_state_broadcaster/joint_states instead of /joint_states, so
+    # the bench rig's joints never interleave with the sim's six on one topic. This is
+    # load-bearing rather than tidy: a consumer resolving joints by name cannot tell the
+    # two sources apart, because both carry right_hip_yaw / right_hip_pitch / right_knee.
+    use_local_topics: true
+
+    # NOTE this broadcaster publishes position, velocity and effort only. The URDF also
+    # exports temperature and fault, which do NOT appear on a JointState message. Read
+    # those with
+    #   ros2 control list_hardware_interfaces -c /bench/controller_manager
+    # Worth doing during a long run: three motors in a loaded limb will heat up where one
+    # loose bench motor never did.
+
+# ONE of the three command controllers below may be active at a time, PER JOINT. The
+# driver validates this and refuses the switch with "joint '<name>' would have multiple
+# active command interfaces", so a mistake fails loudly at switch time rather than
+# fighting itself on the motor.
+#
+# Controller names are kept identical to the one-motor rig so goto_position.py,
+# sim_mirror.py and leg_bench_node all work against /bench/position_controller/commands
+# with no edit.
+
+# Streams a 3-element position target in radians, in the order below:
+#   ros2 topic pub /bench/position_controller/commands std_msgs/msg/Float64MultiArray \
+#     "data: [<yaw>, <pitch>, <knee>]"
+# Enforced against command_position_min/max in the URDF, currently a DELIBERATELY WIDE
+# +/-12.5 rad for commissioning. The driver REJECTS an out of range value rather than
+# clamping it, and rejection kills the command stream and drops the leg.
+#
+# This controller has no ramp and no limiter: whatever number arrives goes straight to
+# the joint as a target. leg_bench_node owns the ramp from the measured pose to home,
+# which is why the leg must be brought up through that node rather than by publishing
+# here directly, except for small deliberate commissioning steps.
+/bench/position_controller:
+  ros__parameters:
+    type: forward_command_controller/ForwardCommandController
+    interface_name: position
+    joints:
+      - right_hip_yaw
+      - right_hip_pitch
+      - right_knee
+
+# Velocity target in rad/s. Untested on this rig. Range is the full RS03 CAN range,
+# +/-20 rad/s, because no command_velocity_min/max is set in the URDF. On an assembled
+# leg, 20 rad/s is violent; set command_velocity_min/max in the URDF before ever
+# switching to this.
+/bench/velocity_controller:
+  ros__parameters:
+    type: forward_command_controller/ForwardCommandController
+    interface_name: velocity
+    joints:
+      - right_hip_yaw
+      - right_hip_pitch
+      - right_knee
+
+# Torque target in Nm, and the path to running wbc_node's torques on hardware.
+#
+# TREAT AS DANGEROUS UNTIL PROVEN, and note two things that are specific to torque mode
+# on this stack:
+#   - claiming ONLY effort forces kp = kd = 0 automatically (driver.cpp:316-317), so
+#     there is NO position loop holding the leg. It will fall unless the commanded torque
+#     holds it.
+#   - the driver's command_position_min/max are NOT enforced, because position is not
+#     claimed. Nothing upstream is watching where the joint goes, so a position-window
+#     cutout has to live in whatever node is commanding.
+# The URDF bounds effort to +/-8 Nm, against a ~4.3 Nm worst-case gravity load, rather
+# than leaving the +/-60 Nm default.
+/bench/effort_controller:
+  ros__parameters:
+    type: forward_command_controller/ForwardCommandController
+    interface_name: effort
+    joints:
+      - right_hip_yaw
+      - right_hip_pitch
+      - right_knee

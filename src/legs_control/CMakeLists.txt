@@ -22,6 +22,9 @@ add_executable(controller_node src/controller_node.cpp)
 add_executable(traj_node src/traj_node.cpp)
 add_executable(inverse_dynamics src/inverse_dynamics.cpp)
 add_executable(wbc_node src/wbc_node.cpp src/wbc.cpp)
+# Position-mode leg bench: analytic IK only, no dynamics, so it needs the same
+# dependency set as ik_node (utilities for legs::Leg) and NOT legs_dynamics/osqp.
+add_executable(leg_bench_node src/leg_bench_node.cpp)
 
 
 # trajectory_generator.hpp lives in THIS package's include/, so it needs an include
@@ -70,6 +73,13 @@ ament_target_dependencies(ik_node
   sensor_msgs)
 
 
+ament_target_dependencies(leg_bench_node
+  rclcpp
+  utilities
+  std_msgs
+  sensor_msgs)
+
+
 ament_target_dependencies(torque_node
   rclcpp
   utilities
@@ -103,6 +113,9 @@ install(TARGETS inverse_dynamics
   DESTINATION lib/${PROJECT_NAME})
 
 install(TARGETS wbc_node
+  DESTINATION lib/${PROJECT_NAME})
+
+install(TARGETS leg_bench_node
   DESTINATION lib/${PROJECT_NAME})
 
 

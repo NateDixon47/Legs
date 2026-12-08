@@ -1,0 +1,69 @@
+<mujoco model="scene_bench">
+  <!-- Leg test-stand scene: the same robot as scene.xml, but suspended in the air.
+       Two differences from scene.xml, and nothing else:
+
+         1. NO FLOOR. The leg hangs clear, so no swing trajectory can hit the ground
+            and the base needs no re-spawning. (scene.xml's groundplane texture and
+            material went with it ; the floor geom was their only user.)
+         2. The <equality><weld> below pins the base to the world.
+
+       bipedal.xml and scene.xml are NOT touched: MuJoCo merges top-level sections
+       across <include>, which is already how scene.xml contributes its own <asset>
+       and <worldbody> on top of bipedal.xml's. So the two configurations differ by a
+       launch argument (mjcf:=scene_bench.xml) rather than by a commented-out block
+       whose state you have to remember.
+
+       The freejoint in bipedal.xml STAYS. That is load-bearing in three places:
+       nv is still 12 and nq still 13, so RobotModel and the WBC's nv-6 arithmetic
+       are unchanged; and legs_feet.urdf's odom_free_joint_name=base_free still finds
+       a free joint to publish /simulator/floating_base_state from, which is what
+       wbc_node's base_ready_ gate waits on. -->
+  <include file="bipedal.xml"/>
+
+  <statistic center="0 0 0.25" extent="1.2"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.1 0.1 0.1" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="120" elevation="-20"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 1.5" dir="0 0 -1" directional="true"/>
+  </worldbody>
+
+  <!-- The test stand. body2 is omitted, which welds to the world; relpose is omitted,
+       which holds the bodies in their model reference pose ; here the base body's own
+       pos="0 0 0.475", since nothing applies bipedal.xml's <keyframe> (the plugin only
+       does that when the URDF sets an initial_keyframe param, and legs_feet.urdf does
+       not). So the weld target and the spawn pose are the same point and there is no
+       startup yank.
+
+       solref is NOT left at its default. A default weld has a 0.02 s constraint time
+       constant ; about 8 Hz for this 12.7 kg robot, which lands right on top of both
+       the 6.4 Hz task-space loop and the 9-14 Hz resonance measured on the bench, so
+       the "fixed" base would bob in exactly the band under test. Measured peak base
+       drift over 5 s with the legs swinging limp:
+
+         default (0.02 1)   1.8796 mm
+         0.01 1             0.6991 mm
+         0.006 1            0.3539 mm
+         0.004 1            0.0129 mm   <- used here
+         0.002 1            0.0129 mm   (identical: MuJoCo floors timeconst at 2*dt)
+
+       0.004 s is 2*dt, which is the stiffest well-posed setting for this timestep.
+       Do NOT use the negative (direct k/b) form: k=1e6 b=5e3 goes unstable at
+       t=0.018 s under implicitfast, and the lower values that do survive are worse,
+       not better ; k=5e4 lets the base travel 27 m and k=2e5 lets it travel 80 m.
+
+       This is also the one knob that models the REAL stand's compliance. If the
+       physical stand turns out to flex, raising this time constant is how you
+       reproduce it. -->
+  <equality>
+    <weld body1="base" solref="0.004 1" solimp="0.99 0.9999 0.001"/>
+  </equality>
+</mujoco>

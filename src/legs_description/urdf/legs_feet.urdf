@@ -1,6 +1,19 @@
 <?xml version="1.0"?>
 <robot name="bipedal_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="headless" default="false"/>
+  <!-- Which MuJoCo scene to load. scene.xml is the walking robot on the ground;
+       scene_bench.xml is the same robot suspended from a welded base with no floor,
+       for the leg test stand. Both wrap the same bipedal.xml, so the joints,
+       actuators and sensors declared below are identical either way. -->
+  <xacro:arg name="mjcf" default="scene.xml"/>
+  <!-- Which command interface the 6 leg joints export: "effort" (the walking robot,
+       driven by the WBC) or "position" (the leg bench test, driven by IK).
+       bipedal.xml's actuators are torque motors either way. In position mode the
+       MuJoCo plugin runs its own per-joint PID over the position command and writes
+       the resulting torque to ctrl, with gains from pids_config_file below. So the
+       MJCF is identical in both modes and bipedal.xml is untouched. -->
+  <xacro:arg name="control_mode" default="effort"/>
+  <xacro:property name="cmd_if" value="$(arg control_mode)"/>
   <!-- Define materials for visualization -->
   <material name="blue">
     <color rgba="0.0 0.0 0.8 1.0"/>
@@ -372,44 +385,49 @@
   <ros2_control name="MujocoSystem" type="system">
     <hardware>
       <plugin>mujoco_ros2_control/MujocoSystemInterface</plugin>
-      <param name="mujoco_model">$(find legs_description)/mujoco/scene.xml</param>
+      <param name="mujoco_model">$(find legs_description)/mujoco/$(arg mjcf)</param>
       <param name="headless">$(arg headless)</param>
       <!-- Publish the floating-base pose (free joint 'base_free') as nav_msgs/Odometry
            on /simulator/floating_base_state, so RViz/estimator can get the base pose. -->
       <param name="odom_free_joint_name">base_free</param>
+      <!-- Position PID gains, used ONLY when control_mode:=position. In effort mode
+           the plugin still constructs the PID objects for a <motor> actuator
+           (mujoco_system_interface.cpp:1201-1205) but never evaluates them, so
+           declaring this unconditionally changes nothing about the walking path. -->
+      <param name="pids_config_file">$(find legs_description)/config/bench_leg_pids.yaml</param>
     </hardware>
     <joint name="left_hip_yaw">
-      <command_interface name="effort"/>
+      <command_interface name="${cmd_if}"/>
       <state_interface name="position"><param name="initial_value">0.15</param></state_interface>
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
     </joint>
     <joint name="left_hip_pitch">
-      <command_interface name="effort"/>
+      <command_interface name="${cmd_if}"/>
       <state_interface name="position"><param name="initial_value">0.6</param></state_interface>
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
     </joint>
     <joint name="left_knee">
-      <command_interface name="effort"/>
+      <command_interface name="${cmd_if}"/>
       <state_interface name="position"><param name="initial_value">1.15</param></state_interface>
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
     </joint>
     <joint name="right_hip_yaw">
-      <command_interface name="effort"/>
+      <command_interface name="${cmd_if}"/>
       <state_interface name="position"><param name="initial_value">-0.25</param></state_interface>
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
     </joint>
     <joint name="right_hip_pitch">
-      <command_interface name="effort"/>
+      <command_interface name="${cmd_if}"/>
       <state_interface name="position"><param name="initial_value">-0.6</param></state_interface>
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
     </joint>
     <joint name="right_knee">
-      <command_interface name="effort"/>
+      <command_interface name="${cmd_if}"/>
       <state_interface name="position"><param name="initial_value">1.2</param></state_interface>
       <state_interface name="velocity"/>
       <state_interface name="effort"/>

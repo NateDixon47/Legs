@@ -152,7 +152,7 @@
            starting near either would be violent. Start here, confirm the shaft holds
            without buzzing, then raise kp. -->
       <param name="kp">400.0</param>
-      <param name="kd">4.0</param>
+      <param name="kd">10.0</param>
 
       <!-- Per joint transforms applied by the driver, all identity for a loose bench
            motor. direction must be exactly 1 or -1; gear_ratio must be positive. -->

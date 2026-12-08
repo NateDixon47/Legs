@@ -1,0 +1,46 @@
+# Controllers for the position-mode leg bench test (sim). Pairs with
+# urdf/legs_feet.urdf control_mode:=position and mujoco/scene_bench.xml.
+#
+# NOT namespaced, unlike bench_controllers.yaml. This test replaces the walking sim
+# rather than running alongside it -- there is only one controller_manager -- so the
+# /bench namespace that keeps the hardware rig clear of the simulator is not needed
+# here. That also means: do NOT run bringup.launch.py at the same time. Both create
+# a /controller_manager and a /joint_state_broadcaster, and service calls land on
+# whichever answers first.
+controller_manager:
+  ros__parameters:
+    update_rate: 500
+
+joint_state_broadcaster:
+  ros__parameters:
+    type: joint_state_broadcaster/JointStateBroadcaster
+
+imu_sensor_broadcaster:
+  ros__parameters:
+    type: imu_sensor_broadcaster/IMUSensorBroadcaster
+    sensor_name: base_imu
+    frame_id: base_link
+
+# All six joints, even though only the right leg is under test. A joint whose
+# command interface is never claimed is left uncontrolled by the plugin, so the
+# left leg would hang limp and swing about -- harmless but distracting, and it
+# moves the whole-body CoM while you are trying to read a tracking number.
+# leg_bench_node holds the left leg at its home pose instead (see its `home`
+# parameter), which is also what the physical stand does: nothing there to move.
+#
+# ForwardCommandController, matching the effort_controller in controllers.yaml, so
+# the command path is a plain Float64MultiArray and nothing interpolates behind
+# your back. The one thing to know is that it has NO ramp and NO limit: whatever
+# number arrives is passed straight to the joint as a position target. That is why
+# leg_bench_node owns the ramp from the measured pose to home.
+position_controller:
+  ros__parameters:
+    type: forward_command_controller/ForwardCommandController
+    interface_name: position
+    joints:
+      - left_hip_yaw
+      - left_hip_pitch
+      - left_knee
+      - right_hip_yaw
+      - right_hip_pitch
+      - right_knee
