@@ -24,7 +24,7 @@
   <worldbody>
     <!-- Free-floating base (torso). The freejoint gives it 6 DOF so it falls/moves
          under gravity. Spawn height ~0.55 m so the feet start near a future z=0 floor
-         (tune when the ground plane is added). Inertial = body_link from the URDF. -->
+         (tune when the ground plane is added). -->
     <body name="base" pos="0 0 0.475">
 
       <!-- Base DOF mode (pick one):
@@ -44,19 +44,61 @@
       <site name="imu" pos="0 0 0" size="0.01" rgba="0 1 0 1"/>
 
 
-      <inertial pos="-0.00011 0.0 -0.04551" mass="7.13137"
-                fullinertia="0.081061 0.106576 0.129409 0.000089 -0.000051 -0.022384"/>
+<!-- INERTIALS: from SolidWorks mass properties, 2026-12-12. Replaces values that
+         were WRONG, and wrong in a way worth understanding before touching this again.
+
+         MuJoCo's inertial "pos" is the CoM in the BODY's own frame, measured from the
+         body origin (here every body origin is its joint anchor). The previous values
+         were raw SolidWorks GLOBAL assembly coordinates pasted straight in, with
+         neither the axis permutation nor the translation to the joint applied. The
+         femur read pos="0.16258 -0.0111 -0.08518" against a SolidWorks CoM of
+         (162.51, -5.35, -85.07) mm: the same triple, verbatim. Resolved through the
+         kinematic chain that put the tibia's CoM 497 mm laterally from centreline,
+         half a metre outside the robot, and the femur's CoM 183.5 mm from the hip
+         pitch axis where the real one is 26.3 mm.
+
+         To convert, SolidWorks (X lateral, Y up, Z fore-aft) maps to this model's base
+         frame (x fore-aft, y lateral, z up) as x=Z_sw, y=X_sw, z=Y_sw, with the base
+         origin ON the SolidWorks origin; then subtract the body origin and rotate by
+         the body's own quat. Checked by inverting it on the joint anchors, which
+         returns exact CAD numbers: +/-125.00000, 20.88000, -12.50000 mm.
+
+         VALIDATED against the three measured gravity torques on the physical right leg
+         at pose (-0.125, -0.9, 1.60). Residuals went from (-0.294, +2.283, -0.254) Nm
+         to (+0.074, -0.090, +0.007), i.e. spread 2.577 Nm down to 0.164 Nm, all inside
+         the 0.286 to 0.400 Nm Coulomb friction. Two consequences: the hip_pitch gravity
+         anomaly is explained, and the "-0.1596 Nm torque sensing offset" derived on
+         2026-12-07 was an ARTIFACT absorbing this model error. The corrected implied
+         offset is -0.003 Nm, so do not subtract a sensing offset from effort readings.
+
+         Written as fullinertia, not diaginertia + quat, on purpose: SolidWorks reports
+         the tensor at the CoM aligned to the assembly axes, so this lets the compiler
+         diagonalise it and no quaternion is ever hand-derived. Left and right are the
+         CAD values for each side rather than a mirrored pair; they agree to 0.63 mm on
+         the femur and exactly on the hips and tibias, and the sign flips in ipos z and
+         the off-diagonal terms are the mirror acting through the body quats.
+
+         Link lengths are UNCHANGED and were not touched. Note the torso is body_v4
+         here while the mesh asset is still body_v3_urdf.STL; the user confirmed only
+         minor additions (screw holes), so that is cosmetic. The torso's 6.21392 kg and
+         its CoM are NOT validated by the bench test, which bolts the torso down and so
+         cannot see them; they matter once the base floats. -->
+      <inertial pos="-0.03544 0.00023 0.12407" mass="6.21392"
+                fullinertia="0.086744 0.067059 0.068023 0.000004 -0.020238 0.000005"/>
       <geom pos="0 0 0" quat="0.499998 0.5 0.500002 0.5" type="mesh" rgba="0 0 0.8 1" mesh="body_v3_urdf"/>
     <body name="left_hip_connector_link" pos="-0.0125004 0.125 0.02088" quat="-3.89602e-06 -1.29867e-06 0.707107 0.707107">
-      <inertial pos="0.06026 0.02088 -0.08217" quat="0.980491 0.00014315 -0.196565 0.000271321" mass="1.02839" diaginertia="0.00155031 0.001299 0.000962692"/>
+      <inertial pos="0.07231 0.00000 -0.07339" mass="0.98100"
+                fullinertia="0.000878 0.001006 0.001223 0.000000 -0.000099 0.000000"/>
       <joint name="left_hip_yaw" pos="0 0 0" axis="1 0 0" range="-1.57 0.5" actuatorfrcrange="-60 60" damping="0.1" frictionloss="0.01"/>
       <geom type="mesh" rgba="0.1 0.1 0.1 1" mesh="hip"/>
       <body name="left_femur_link" pos="0.074 0 0" quat="0.499998 0.5 -0.500002 -0.5">
-        <inertial pos="0.16258 -0.0111 -0.08518" quat="0.298127 0.439729 -0.581363 0.616259" mass="1.45045" diaginertia="0.0100726 0.00963238 0.00200906"/>
+        <inertial pos="0.02623 0.03751 0.00143" mass="1.28854"
+                  fullinertia="0.001934 0.007989 0.008390 -0.001248 0.000555 -0.000083"/>
         <joint name="left_hip_pitch" pos="0 0 0" axis="0 1 0" range="-0.18 2" actuatorfrcrange="-60 60" damping="0.1" frictionloss="0.01"/>
         <geom type="mesh" rgba="0 0.8 0 1" mesh="femur_L_FINAL"/>
         <body name="left_tibia_link" pos="0.28154 0 0.05165" quat="1.32679e-06 1 0 0">
-          <inertial pos="0.132073 -0.372053 -0.0565048" quat="0.732657 0.672872 -0.0779594 0.0661738" mass="0.32337" diaginertia="0.00273931 0.0026494 0.000153024"/>
+          <inertial pos="0.17697 0.00000 0.01496" mass="0.14343"
+                    fullinertia="0.000030 0.001455 0.001455 0.000000 -0.000026 0.000000"/>
           <joint name="left_knee" pos="0 0 0" axis="0 1 0" range="0 2.57" actuatorfrcrange="-60 60" damping="0.1" frictionloss="0.01"/>
           <geom type="mesh" rgba="0 0 0.8 1" mesh="tibia_final"/>
 
@@ -70,20 +112,18 @@
       </body>
     </body>
     <body name="right_hip_connector_link" pos="-0.0124995 -0.125 0.02088" quat="1.29867e-06 -3.89602e-06 0.707108 -0.707106">
-      <!-- Mirrored from left_hip_connector_link: the URDF export produced inertials that
-           are NOT mirror images of the left side, putting the whole-body CoM 14-21 mm
-           off-centre laterally in every pose. -->
-      <inertial pos="0.060260 -0.020880 -0.082171" quat="0.000141 0.980492 -0.000270 0.196558" mass="1.02839" diaginertia="0.00155031 0.001299 0.000962692"/>
+      <inertial pos="0.07231 0.00000 -0.07339" mass="0.98100"
+                fullinertia="0.000878 0.001006 0.001223 0.000000 -0.000099 0.000000"/>
       <joint name="right_hip_yaw" pos="0 0 0" axis="1 0 0" range="-0.5 1.57" actuatorfrcrange="-60 60" damping="0.1" frictionloss="0.01"/>
       <geom type="mesh" rgba="0.1 0.1 0.1 1" mesh="hip"/>
       <body name="right_femur_link" pos="0.074 0 0" quat="0.499998 0.5 0.500002 0.5">
-        <!-- Mirrored from left_femur_link. -->
-        <inertial pos="0.162581 -0.011102 0.085180" quat="0.298128 -0.439727 0.581362 0.616262" mass="1.45045" diaginertia="0.0100726 0.00963238 0.00200906"/>
+        <inertial pos="0.02627 0.03751 -0.00206" mass="1.28854"
+                  fullinertia="0.001931 0.007983 0.008387 -0.001247 -0.000535 0.000076"/>
         <joint name="right_hip_pitch" pos="0 0 0" axis="0 1 0" range="-2 0.18" actuatorfrcrange="-60 60" damping="0.1" frictionloss="0.01"/>
         <geom type="mesh" rgba="0.1 0.1 0.1 1" mesh="femur_R_FINAL"/>
         <body name="right_tibia_link" pos="0.28154 0 -0.05165">
-          <!-- Mirrored from left_tibia_link. -->
-          <inertial pos="0.132070 0.372053 -0.056504" quat="0.672871 0.732659 -0.066170 0.077961" mass="0.32337" diaginertia="0.00273931 0.0026494 0.000153024"/>
+          <inertial pos="0.17697 0.00000 0.01496" mass="0.14343"
+                    fullinertia="0.000030 0.001455 0.001455 0.000000 -0.000026 0.000000"/>
           <joint name="right_knee" pos="0 0 0" axis="0 1 0" range="0 2.57" actuatorfrcrange="-60 60" damping="0.1" frictionloss="0.01"/>
           <geom type="mesh" rgba="0.1 0.1 0.1 1" mesh="tibia_final"/>
 
