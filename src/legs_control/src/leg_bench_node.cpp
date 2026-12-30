@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -9,6 +10,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ament_index_cpp/get_package_share_directory.hpp"
+#include "legs_dynamics/robot_model.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
@@ -16,113 +19,6 @@
 
 using namespace std::chrono_literals;
 
-// Leg test-stand bench: drive ONE leg's foot along a task-space path in POSITION
-// mode, through the analytic IK in utilities/leg.cpp.
-//
-// This is the position-mode counterpart to wbc_node: no dynamics, no QP, no torques.
-// The leg is treated as a 3-joint arm, which is what it is once the base is clamped.
-// The point is to test the LEG, using a loop whose behaviour is already characterised
-// (the bench runs at kp 400 / kd 2 measured 25 ms lag, gain 1.001, 0.0076 rad RMS at
-// 0.25 Hz), so that anything unexpected is the new mechanics and not the controller.
-//
-//   sim       bench_leg_sim.launch.py -> /position_controller/commands
-//   hardware  the same node, joints:=<the 3 real ones>, command_topic:=/bench/...
-//
-// ---------------------------------------------------------------------------
-// THREE THINGS THAT WILL BITE, all verified against the code they come from
-// ---------------------------------------------------------------------------
-//
-// 1. Leg::FK/IK DO NOT USE THE MUJOCO FRAME. They are a cyclic permutation of it:
-//
-//        p_leg = (p_mujoco.y, p_mujoco.z, p_mujoco.x)
-//
-//    measured by comparing Leg(Right).FK(-0.125,-0.6,1.15) = (-0.05975, -0.49838,
-//    -0.05635) against the right_foot site at the same angles, (-0.05635, -0.05975,
-//    -0.49838) in base coordinates. So in the LEG frame:
-//
-//        x = lateral      y = VERTICAL, +y is up      z = fore-aft
-//
-//    which is what trajectory_generator.hpp's comment means by "the vertical axis is
-//    Y (the foot hangs in -Y)". Everything in this node is in the Leg frame, so no
-//    conversion happens anywhere; if you ever compare against RobotModel::footPose()
-//    or /foot_pos from traj_node, those are MuJoCo WORLD frame and need both the
-//    permutation and the base offset.
-//
-// 2. elbow_up MUST BE false FOR THE RIGHT LEG. Leg::IK(p, true) returns nullopt at
-//    the home pose; Leg::IK(p, false) round-trips to the commanded angles exactly.
-//    A wrong branch here is silent: IK returns no solution and this node simply
-//    stops updating its command, so the leg holds still and looks like a dead topic.
-//    Hence ik_fail_count below, and the throttled warning.
-//
-// 3. THE LEG POWERS ON AT A SINGULARITY. Left limp with the base clamped, it hangs
-//    at knee ~= 0, i.e. fully extended, where the 3x3 foot Jacobian is rank
-//    deficient and the IK branch is ill defined. That is why this node starts in
-//    PHASE_HOME and does a JOINT-SPACE ramp to the home pose before any IK is ever
-//    evaluated. Do not shortcut it by starting in PHASE_TRAJ.
-//
-// ---------------------------------------------------------------------------
-// WORKSPACE: where the amplitude limit comes from
-// ---------------------------------------------------------------------------
-// Sweeping Leg::IK along a vertical line and a sagittal circle, the usable
-// symmetric amplitude about a home pose is set by the leg straightening out
-// downwards (y_min ~= -0.561 in the Leg frame for every home, since that is simply
-// full extension from the hip), NOT by the joint limits:
-//
-//     home (yaw,pitch,knee)     home y     symmetric +/-A
-//     (-0.125,-0.600,1.150)    -0.4984        62.5 mm     <- bipedal.xml keyframe
-//     (-0.125,-0.800,1.450)    -0.4545       107.5 mm
-//     (-0.125,-0.900,1.600)    -0.4280       134.5 mm     <- the default below
-//     (-0.125,-1.000,1.750)    -0.3989       163.5 mm
-//
-// So the keyframe pose is a poor bench home: it sits 62 mm above full extension.
-// The default home here is more retracted, which both triples the usable range and
-// keeps the knee further from its singularity. At 40 mm the worst-case Jacobian
-// condition number over a full circle is about 8, against 5.6 at rest.
-//
-// amplitude is clamped to max_amplitude (default 0.06 m) on the way in, because a
-// typo in a ros2 param is otherwise the whole safety story for a real leg.
-//
-// ---------------------------------------------------------------------------
-// mode:=sweep - FRICTION AND GRAVITY IDENTIFICATION
-// ---------------------------------------------------------------------------
-// The default mode:=traj is everything described above. mode:=sweep is a second,
-// much simpler motion that exists for one measurement: separating gravity from
-// friction, per joint, WITHOUT leaving position mode.
-//
-// It drives ONE joint out and back at a constant velocity, every other joint held
-// at home, and no IK is evaluated at any point. Constant velocity is the whole
-// idea: with qddot = 0 the inertial term M*qddot vanishes, so the motor's reported
-// effort is gravity plus friction and nothing else. Friction opposes motion, so it
-// changes sign with direction while gravity does not, and visiting the same angle
-// in both directions gives two equations for the two unknowns:
-//
-//     gravity(q)  = ( tau_out(q) + tau_back(q) ) / 2
-//     friction    = ( tau_out(q) - tau_back(q) ) / 2
-//
-// The hysteresis between the two directions IS the friction. The gravity half is a
-// MEASUREMENT, independent of the model, so comparing it against MuJoCo's
-// qfrc_bias over the same angles is a direct test of the mass properties.
-//
-// Run each joint at two or three sweep_rate values: Coulomb friction is
-// speed-independent while viscous friction grows with speed, so the spread across
-// speeds separates those two in turn. Discard a margin either side of each
-// reversal before fitting - the velocity is not constant there, and stiction has
-// not broken loose yet.
-//
-// Why this is worth doing before any torque work: the leg holds its own pose
-// unpowered, so static friction at the hip pitch is at least the 2.73 Nm the model
-// gives for gravity there, while peak torque across the four validated sim bench
-// runs was 2.86 Nm. The unmodelled term is the size of the whole signal, and
-// wbc_node's tau = M*qddot + h contains no friction at all.
-//
-// NOTE this measures mass x torque-sensing-scale as a PRODUCT: the effort field is
-// the motor's own current-derived estimate, whose absolute accuracy is unknown, so
-// a disagreement with qfrc_bias does not say which of the two is wrong. Breaking
-// that ambiguity needs a known machined mass on a known arm, i.e. the pendulum rig.
-//
-//   ros2 run legs_control leg_bench_node --ros-args -p mode:=sweep
-//     -p sweep_joint:=right_knee -p sweep_to:=0.90 -p sweep_rate:=0.1 -p cycles:=3.0
-//     ... plus the same joints/home/topics/rate as a traj run
 class LegBenchNode : public rclcpp::Node {
  public:
     LegBenchNode() : Node("leg_bench_node"), leg_(legs::Side::Right) {
@@ -134,14 +30,13 @@ class LegBenchNode : public rclcpp::Node {
         }
         side_ = (side == "right") ? legs::Side::Right : legs::Side::Left;
         leg_ = legs::Leg(side_);
-        // Leg::IK's branch flag. false is correct for the right leg (see note 2);
+        // Leg::IK's branch flag. false is correct for the right leg;
         // exposed because the left leg's mirrored params may want the other branch.
         elbow_up_ = declare_parameter<bool>("elbow_up", false);
 
-        // The command vector this node publishes, in order. In sim that is all six
-        // joints (an unclaimed joint is left uncontrolled by the MuJoCo plugin, so
-        // the other leg would hang limp and swing); on hardware it is just the three
-        // real motors, in the order of the hardware's ros2_control block.
+        // In sim all six joints: an unclaimed joint is left uncontrolled by the MuJoCo
+        // plugin, so the other leg would hang limp. On hardware, just the three motors,
+        // in the order of the hardware's ros2_control block.
         joints_ = declare_parameter<std::vector<std::string>>(
             "joints", std::vector<std::string>{"left_hip_yaw", "left_hip_pitch", "left_knee",
                                                "right_hip_yaw", "right_hip_pitch", "right_knee"});
@@ -170,10 +65,9 @@ class LegBenchNode : public rclcpp::Node {
         }
 
         // --- mode -----------------------------------------------------------
-        // "traj"  the task-space path, through the IK. The default, and everything
-        //         below under "trajectory" applies only to it.
+        // "traj"  the task-space path, through the IK (the default)
         // "sweep" a joint-space constant-velocity out-and-back on ONE joint, for
-        //         friction and gravity identification. See the header.
+        //         friction and gravity identification
         mode_ = declare_parameter<std::string>("mode", "traj");
         if (mode_ != "traj" && mode_ != "sweep") {
             RCLCPP_FATAL(get_logger(), "mode must be 'traj' or 'sweep', got '%s'", mode_.c_str());
@@ -185,11 +79,9 @@ class LegBenchNode : public rclcpp::Node {
         // out-and-back cycles, so a sweep run needs no extra timing parameter.
         sweep_rate_ = declare_parameter<double>("sweep_rate", 0.1);
         sweep_to_   = declare_parameter<double>("sweep_to", 0.0);
-        // The same safety role max_amplitude plays for the task-space path: a typo
-        // in sweep_to is otherwise the whole safety story. This node does not know
-        // the joint limits - they live in the URDF's command_position_min/max, and
-        // the driver REJECTS an out-of-range command rather than clamping it, which
-        // kills the command stream and drops the leg. So bound the travel here.
+        // A typo in sweep_to is otherwise the whole safety story. The driver REJECTS an
+        // out-of-range command rather than clamping it, which kills the command stream
+        // and drops the leg, so bound the travel here.
         sweep_max_travel_ = declare_parameter<double>("sweep_max_travel", 1.0);
         const std::string sweep_joint = declare_parameter<std::string>("sweep_joint", "");
         if (mode_ == "sweep") {
@@ -225,11 +117,9 @@ class LegBenchNode : public rclcpp::Node {
         }
 
         // --- trajectory -----------------------------------------------------
-        // "line"   a sinusoid along traj_axis. Start here: it is the task-space
-        //          analogue of sine_probe.py, so the lag/gain/RMS analysis already
-        //          written for the single motor applies unchanged at the foot.
+        // "line"   a sinusoid along traj_axis
         // "circle" a circle in the plane spanned by traj_axis and traj_axis2, which
-        //          with the defaults is the sagittal (fore-aft, vertical) plane.
+        //          with the defaults is the sagittal plane
         shape_ = declare_parameter<std::string>("shape", "line");
         if (shape_ != "line" && shape_ != "circle") {
             RCLCPP_FATAL(get_logger(), "shape must be 'line' or 'circle', got '%s'", shape_.c_str());
@@ -269,9 +159,89 @@ class LegBenchNode : public rclcpp::Node {
         const std::string state_topic = declare_parameter<std::string>(
             "state_topic", "/joint_states");
         const std::string log_path = declare_parameter<std::string>(
-            "log_path", "leg_bench_log.csv");
+            "log_path", "logs/leg_bench_log.csv");
+
+        // --- control mode (see the control_mode:=effort note) ----------------
+        const std::string control_mode = declare_parameter<std::string>("control_mode", "position");
+        if (control_mode != "position" && control_mode != "effort") {
+            RCLCPP_FATAL(get_logger(), "control_mode must be 'position' or 'effort', got '%s'",
+                         control_mode.c_str());
+            throw std::runtime_error("bad control_mode parameter");
+        }
+        mode_effort_ = (control_mode == "effort");
+        const std::string effort_topic = declare_parameter<std::string>(
+            "effort_topic", "/effort_controller/commands");
+        auto vec3 = [this](const std::string& name, const std::vector<double>& def) {
+            const auto v = declare_parameter<std::vector<double>>(name, def);
+            if (v.size() != 3) {
+                RCLCPP_FATAL(get_logger(), "%s needs exactly 3 entries (yaw, pitch, knee), got %zu",
+                             name.c_str(), v.size());
+                throw std::runtime_error("bad gain parameter");
+            }
+            return std::array<double, 3>{{v[0], v[1], v[2]}};
+        };
+        // Sized against STICTION, not against a damping ratio: see note 3.
+        kp_ = vec3("kp_joint", {30.0, 30.0, 30.0});
+        kd_ = vec3("kd_joint", {0.5, 0.5, 0.5});
+        // SLIDING Coulomb friction from mode:=sweep, deliberately not the larger
+        // breakaway value: feeding forward the static figure overshoots once the joint
+        // is moving and invites a limit cycle.
+        coulomb_ = vec3("coulomb", {0.286, 0.297, 0.377});
+        vel_tau_      = declare_parameter<double>("vel_filter_tau", 0.02);
+        coulomb_eps_  = declare_parameter<double>("coulomb_vel_eps", 0.02);
+        // 4.0 Nm covers the 2.86 Nm validated trajectory peak and the 1.53 Nm worst-case
+        // gravity-plus-breakaway. The URDF backstop is 5.0 and the driver REJECTS rather
+        // than clamps, so this clamp should always be the one that binds. Raise it only
+        // for gain identification, with max_tracking_error ENABLED. See docs/notes.md.
+        effort_limit_ = declare_parameter<double>("effort_limit", 4.0);
+        // Tracking-error guard, in radians; <= 0 disables it. 0.15 rad is 8.6 deg, well
+        // above the ~2 deg of stiction lag the PD normally carries and well below the
+        // 22-42 deg excursions that produced the limit cycle.
+        max_err_ = declare_parameter<double>("max_tracking_error", 0.15);
+
+        // --- gravity model (log-only) ----------------------------------------
+        // An empty mjcf_path resolves to the bench scene in legs_description, through
+        // the ament index so both a --symlink-install and an installed tree work.
+        std::string mjcf_path = declare_parameter<std::string>("mjcf_path", "");
+        if (mjcf_path.empty()) {
+            mjcf_path = ament_index_cpp::get_package_share_directory("legs_description")
+                      + "/mujoco/scene_bench.xml";
+        }
+        // First dof index of this leg's three joints in the nv=12 gravity vector:
+        // the free base takes 0..5, and RobotModel's joint order (kJointNames in
+        // robot_model.cpp) is left yaw/pitch/knee then right yaw/pitch/knee.
+        grav_dof0_ = (side_ == legs::Side::Right) ? 9 : 6;
+        // NOT fatal on failure: this is a log column, and a hardware run in progress
+        // matters more than it does.
+        try {
+            model_ = std::make_unique<dynamics::RobotModel>(mjcf_path);
+            RCLCPP_INFO(get_logger(), "gravity model loaded (nv=%d), %s leg at dof %d..%d: %s",
+                        model_->nv(), side.c_str(), grav_dof0_, grav_dof0_ + 2, mjcf_path.c_str());
+        } catch (const std::exception& e) {
+            RCLCPP_WARN(get_logger(), "gravity model NOT loaded, tau_grav_* will be NaN: %s",
+                        e.what());
+        }
+        // In effort mode the gravity term is not a log column, it is the feedforward.
+        // Without it the leg would be commanded kp*e alone, which at the home pose is
+        // 0.36 Nm short on the hips - so refuse to start rather than run degraded.
+        if (mode_effort_ && !model_) {
+            RCLCPP_FATAL(get_logger(),
+                         "control_mode:=effort needs the gravity model, which failed to load");
+            throw std::runtime_error("no gravity model for effort mode");
+        }
+        if (mode_effort_) {
+            pub_effort_ = create_publisher<std_msgs::msg::Float64MultiArray>(effort_topic, 10);
+            RCLCPP_WARN(get_logger(),
+                        "EFFORT MODE: kp (%.1f, %.1f, %.1f) kd (%.2f, %.2f, %.2f) "
+                        "coulomb (%.3f, %.3f, %.3f) clamp +/-%.2f Nm -> %s. There is no "
+                        "position loop under this; stream must be live BEFORE the switch.",
+                        kp_[0], kp_[1], kp_[2], kd_[0], kd_[1], kd_[2],
+                        coulomb_[0], coulomb_[1], coulomb_[2], effort_limit_,
+                        effort_topic.c_str());
+        }
 
         cmd_.assign(home_.size(), 0.0);
+        prev_cmd_.assign(home_.size(), 0.0);
 
         pub_ = create_publisher<std_msgs::msg::Float64MultiArray>(command_topic, 10);
         sub_ = create_subscription<sensor_msgs::msg::JointState>(
@@ -279,15 +249,9 @@ class LegBenchNode : public rclcpp::Node {
 
         if (!log_path.empty()) {
             log_.open(log_path);
-            // Both the commanded foot position and the FK of the MEASURED angles, so
-            // the foot-level error is in the file directly and does not have to be
-            // reconstructed later. That is the number this whole test exists to get.
-            // v_meas / tau_meas are the measured velocity and the motor's reported
-            // effort, in Nm. They are what makes mode:=sweep analysable at all, and
-            // they are cheap to carry on a traj run too: tau/kp is an independent
-            // check on the position error, and v is how the velocity-channel noise
-            // (+/- 0.2 rad/s measured, which kd multiplies into torque ripple) shows
-            // up in the data rather than only in the sound of the leg.
+            // Both the commanded foot position and the FK of the MEASURED angles, so the
+            // foot-level error is in the file directly. tau_grav is MuJoCo's g(q) at the
+            // measured angles, so tau_meas - tau_grav is a friction residual.
             log_ << "time,phase,"
                  << "foot_des_x,foot_des_y,foot_des_z,"
                  << "foot_meas_x,foot_meas_y,foot_meas_z,"
@@ -295,6 +259,8 @@ class LegBenchNode : public rclcpp::Node {
                  << "q_meas_yaw,q_meas_pitch,q_meas_knee,"
                  << "v_meas_yaw,v_meas_pitch,v_meas_knee,"
                  << "tau_meas_yaw,tau_meas_pitch,tau_meas_knee,"
+                 << "tau_grav_yaw,tau_grav_pitch,tau_grav_knee,"
+                 << "tau_cmd_yaw,tau_cmd_pitch,tau_cmd_knee,"
                  << "ik_fail\n";
             RCLCPP_INFO(get_logger(), "logging to %s", log_path.c_str());
         }
@@ -337,13 +303,9 @@ class LegBenchNode : public rclcpp::Node {
     }
 
     void on_state(const sensor_msgs::msg::JointState& msg) {
-        // Resolve by name every message: JointState guarantees no ordering, and on
-        // hardware the broadcaster's order is not the ros2_control block's order.
-        //
-        // velocity and effort are OPTIONAL on a JointState. joint_state_broadcaster
-        // publishes them only because the hardware exports those state interfaces,
-        // and the three arrays are not guaranteed to be the same length, so each is
-        // length-checked on its own rather than gating the loop on position alone.
+        // Resolve by name: JointState guarantees no ordering, and on hardware the
+        // broadcaster's order is not the ros2_control block's order. velocity and effort
+        // are optional and are length-checked separately from position.
         for (size_t i = 0; i < msg.name.size(); ++i) {
             if (i < msg.position.size()) measured_[msg.name[i]]     = msg.position[i];
             if (i < msg.velocity.size()) measured_vel_[msg.name[i]] = msg.velocity[i];
@@ -372,17 +334,40 @@ class LegBenchNode : public rclcpp::Node {
         return get(0, yaw) && get(1, pitch) && get(2, knee);
     }
 
-    // Measured velocity or effort for this leg's joint k, NaN when the state topic
-    // has not carried that field. Deliberately separate from measured_leg(): position
-    // gates the phase machine and must be present, while these two are log-only and a
-    // missing value must not stall the run.
+    // NaN when the state topic has not carried that field. Separate from measured_leg():
+    // position gates the phase machine, while these two are log-only.
     double measured_aux(const std::unordered_map<std::string, double>& m, size_t k) const {
         auto it = m.find(joints_[leg_idx_[k]]);
         return (it == m.end()) ? std::nan("") : it->second;
     }
 
+    // MuJoCo's g(q) for this leg's three joints, or NaN when no model loaded. Non-const
+    // because setState mutates the model's own mjData. The other leg's angles stay zero
+    // deliberately -- they cannot move these three numbers. See docs/notes.md.
+    Eigen::Vector3d gravity_at(double yaw, double pitch, double knee) {
+        if (!model_) return Eigen::Vector3d(std::nan(""), std::nan(""), std::nan(""));
+        Eigen::VectorXd q = Eigen::VectorXd::Zero(6);
+        const int k = (side_ == legs::Side::Right) ? 3 : 0;
+        q[k] = yaw;
+        q[k + 1] = pitch;
+        q[k + 2] = knee;
+        model_->setState(Eigen::Isometry3d::Identity(), q);
+        const Eigen::VectorXd g = model_->gravityForces();
+        return Eigen::Vector3d(g[grav_dof0_], g[grav_dof0_ + 1], g[grav_dof0_ + 2]);
+    }
+
     void tick() {
-        if (phase_ == PHASE_DONE) return;
+        if (phase_ == PHASE_DONE) {
+            // EFFORT mode cannot simply stop -- that freezes the last torque open loop
+            // with no PD left to correct drift -- so keep publishing the hold.
+            if (mode_effort_) {
+                publish_and_log();
+                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                                     "effort hold is LIVE and this node is the only thing "
+                                     "holding the leg");
+            }
+            return;
+        }
 
         if (phase_ == PHASE_WAIT) {
             if (!have_state_) return;
@@ -412,16 +397,11 @@ class LegBenchNode : public rclcpp::Node {
                     cmd_[i] += (std::abs(e) > step) ? ((e > 0.0) ? step : -step) : e;
                 }
                 if (worst < 1e-4) {
-                    // Latch the home foot position from the HOME ANGLES, not from the
-                    // measured ones. Under a P controller the leg sits a little below
-                    // its target (1.04 deg of gravity droop at hip_pitch, p=150), and
-                    // centring the path on the drooped pose would bake that error
-                    // into every later comparison with the sim or the hardware.
+                    // From the HOME ANGLES, not the measured ones: under a P controller
+                    // the leg droops ~1 deg and that would bake into every comparison.
                     centre_ = leg_.FK(home_[leg_idx_[0]], home_[leg_idx_[1]], home_[leg_idx_[2]]);
-                    // Seed the logged desired position too. A phase transition takes
-                    // effect before solve_to() runs on that same tick, so without this
-                    // the first row labelled "traj" carries foot_des = (0,0,0) and
-                    // corrupts any error metric computed over the traj rows.
+                    // A phase transition takes effect before solve_to() runs on the same
+                    // tick, so without this the first "traj" row carries foot_des = 0.
                     foot_des_ = centre_;
                     phase_ = PHASE_HOLD;
                     phase_t_ = 0.0;
@@ -451,11 +431,8 @@ class LegBenchNode : public rclcpp::Node {
                                 ik_fail_count_, settle_time_);
                     break;
                 }
-                // Raised-cosine fade so position, velocity AND acceleration are all
-                // continuous at the start. A linear ramp would step the acceleration.
-                // Not used by the sweep: a triangle wave is already continuous in
-                // position, and fading its velocity in would destroy the one property
-                // the measurement depends on.
+                // Raised-cosine fade so acceleration is continuous at the start. Not used
+                // by the sweep: it would destroy the constant velocity it measures.
                 double fade = 1.0;
                 if (fade_in_ > 0.0 && phase_t_ < fade_in_) {
                     fade = 0.5 * (1.0 - std::cos(M_PI * phase_t_ / fade_in_));
@@ -478,8 +455,21 @@ class LegBenchNode : public rclcpp::Node {
             case PHASE_SETTLE:
                 if (phase_t_ >= settle_time_) {
                     phase_ = PHASE_DONE;
-                    RCLCPP_INFO(get_logger(), "done; holding the last command. %d IK failures total.",
-                                ik_fail_count_);
+                    if (mode_effort_) {
+                        // In position mode "done" means the node is finished and killing it
+                        // is harmless. In effort mode killing it drops the leg, so say so
+                        // here rather than printing something that invites a Ctrl-C.
+                        RCLCPP_WARN(get_logger(),
+                                    "trajectory done, %d IK failures. STILL STREAMING the "
+                                    "gravity-compensation hold. Do NOT kill this node until "
+                                    "AFTER switching back to position_controller - the effort "
+                                    "command seeds to zero, so stopping the stream drops the "
+                                    "leg limp.", ik_fail_count_);
+                    } else {
+                        RCLCPP_INFO(get_logger(),
+                                    "done; holding the last command. %d IK failures total.",
+                                    ik_fail_count_);
+                    }
                 }
                 break;
 
@@ -510,10 +500,8 @@ class LegBenchNode : public rclcpp::Node {
         cmd_[leg_idx_[2]] = q->knee_pitch;
     }
 
-    // One tick of mode:=sweep. A triangle wave on a single joint at a constant speed
-    // of sweep_rate_, every other joint left wherever PHASE_HOME put it, which is home.
-    // Nothing here touches the IK, by design: the whole point is a motion that is valid
-    // at a singularity and whose velocity is exactly constant between reversals.
+    // A triangle wave on a single joint at constant speed, every other joint left at home.
+    // Nothing here touches the IK: the motion must stay valid at a singularity.
     void sweep_step() {
         const double travel = sweep_to_ - sweep_from_;
         const double dir = (travel >= 0.0) ? 1.0 : -1.0;
@@ -527,17 +515,127 @@ class LegBenchNode : public rclcpp::Node {
         foot_des_ = leg_.FK(cmd_[leg_idx_[0]], cmd_[leg_idx_[1]], cmd_[leg_idx_[2]]);
     }
 
+    // tau = g(q_meas) + coulomb*sign(qd_des) + kp*(q_des - q_meas) + kd*(qd_des - qd_filt)
+    //
+    // NaN when it cannot be computed, which the caller turns into "publish nothing"
+    // rather than "publish zero". Gravity is evaluated at the MEASURED angles.
+    Eigen::Vector3d effort_command(double dt, bool have,
+                                   double yaw, double pitch, double knee,
+                                   const Eigen::Vector3d& grav) {
+        const Eigen::Vector3d nan3(std::nan(""), std::nan(""), std::nan(""));
+        if (!have || !grav.allFinite()) return nan3;
+        const double q_meas[3] = {yaw, pitch, knee};
+
+        // TRACKING-ERROR GUARD. A saturated PD turns a large displacement into a
+        // bang-bang limit cycle (measured 20-46 deg pk-pk at 2.0-2.6 Hz). Past
+        // max_tracking_error this latches to GRAVITY + DAMPING: kp and the Coulomb term
+        // are dropped, kd is KEPT -- dropping kd too let a joint coast ~50 deg, which is
+        // worse than the limit cycle. Sticky on purpose. See docs/notes.md.
+        if (max_err_ > 0.0 && !grav_only_) {
+            for (int k = 0; k < 3; ++k) {
+                const double e = cmd_[leg_idx_[static_cast<size_t>(k)]] - q_meas[k];
+                if (std::abs(e) > max_err_) {
+                    grav_only_ = true;
+                    RCLCPP_ERROR(get_logger(),
+                                 "TRACKING ERROR GUARD: '%s' is %.2f deg off target (limit "
+                                 "%.2f deg). LATCHED to gravity + damping: the position term "
+                                 "is off and the leg will NOT track, but damping still brakes "
+                                 "it. Still streaming - do not kill this node until after "
+                                 "switching back to position_controller. Restart to clear.",
+                                 joints_[leg_idx_[static_cast<size_t>(k)]].c_str(),
+                                 e * 180.0 / M_PI, max_err_ * 180.0 / M_PI);
+                    break;
+                }
+            }
+        }
+        if (grav_only_) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                                 "gravity + damping hold is latched; the leg is braked "
+                                 "but is not tracking");
+        }
+
+        Eigen::Vector3d tau;
+        for (int k = 0; k < 3; ++k) {
+            const size_t i = leg_idx_[static_cast<size_t>(k)];
+            const double q_des  = cmd_[i];
+            const double qd_des = have_prev_cmd_ ? (cmd_[i] - prev_cmd_[i]) / dt : 0.0;
+
+            // One-pole low pass on the measured velocity. kd on the raw channel is not
+            // usable: see note 4. A missing sample leaves the filter state alone rather
+            // than poisoning it with NaN.
+            const double v_raw = measured_aux(measured_vel_, static_cast<size_t>(k));
+            if (std::isfinite(v_raw)) {
+                const double a = dt / (vel_tau_ + dt);
+                vel_filt_[static_cast<size_t>(k)] += a * (v_raw - vel_filt_[static_cast<size_t>(k)]);
+            }
+
+            // Once latched, the position and Coulomb terms are dropped and the damping
+            // reference becomes zero velocity: the joint is asked only to stop.
+            double t = grav[k]
+                     + kd_[static_cast<size_t>(k)]
+                       * ((grav_only_ ? 0.0 : qd_des) - vel_filt_[static_cast<size_t>(k)]);
+            if (!grav_only_) {
+                t += kp_[static_cast<size_t>(k)] * (q_des - q_meas[k]);
+
+                // DESIRED velocity, never measured: see note 5.
+                if (std::abs(qd_des) > coulomb_eps_) {
+                    t += coulomb_[static_cast<size_t>(k)] * ((qd_des > 0.0) ? 1.0 : -1.0);
+                }
+            }
+
+            // Clamp INSIDE the URDF bound: the driver rejects rather than clamps, and a
+            // rejection kills the command stream. See note 6.
+            tau[k] = std::max(-effort_limit_, std::min(effort_limit_, t));
+        }
+        return tau;
+    }
+
     void publish_and_log() {
-        std_msgs::msg::Float64MultiArray msg;
-        msg.data = cmd_;
-        pub_->publish(msg);
+        const double dt = 1.0 / rate_;
+
+        // Resolved once: the measured angles feed BOTH the logged FK and, in effort
+        // mode, the gravity feedforward.
+        double yaw = 0.0, pitch = 0.0, knee = 0.0;
+        Eigen::Vector3d meas(std::nan(""), std::nan(""), std::nan(""));
+        Eigen::Vector3d grav(std::nan(""), std::nan(""), std::nan(""));
+        const bool have = measured_leg(yaw, pitch, knee);
+        if (have) {
+            meas = leg_.FK(yaw, pitch, knee);
+            grav = gravity_at(yaw, pitch, knee);
+        }
+
+        Eigen::Vector3d tau_cmd(std::nan(""), std::nan(""), std::nan(""));
+        if (mode_effort_) {
+            tau_cmd = effort_command(dt, have, yaw, pitch, knee, grav);
+            if (tau_cmd.allFinite()) {
+                std_msgs::msg::Float64MultiArray msg;
+                // Sized and ordered like joints_, same as the position command, so the
+                // entries for any joint this node is not driving stay at zero.
+                msg.data.assign(joints_.size(), 0.0);
+                for (int k = 0; k < 3; ++k) {
+                    msg.data[leg_idx_[static_cast<size_t>(k)]] = tau_cmd[k];
+                }
+                pub_effort_->publish(msg);
+            } else {
+                // Publishing nothing leaves the forward controller holding its last
+                // command. A zero would be LIMP, with no position loop underneath.
+                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+                                     "effort command not finite (state or gravity missing); "
+                                     "holding the previous command");
+            }
+        } else {
+            std_msgs::msg::Float64MultiArray msg;
+            msg.data = cmd_;
+            pub_->publish(msg);
+        }
+
+        // Next tick's desired velocity is differenced from this command, so this must
+        // happen after effort_command() has read the previous one.
+        prev_cmd_ = cmd_;
+        have_prev_cmd_ = true;
 
         if (!log_.is_open()) return;
         if (t0_ == 0.0) t0_ = now().seconds();
-
-        double yaw = 0.0, pitch = 0.0, knee = 0.0;
-        Eigen::Vector3d meas(std::nan(""), std::nan(""), std::nan(""));
-        if (measured_leg(yaw, pitch, knee)) meas = leg_.FK(yaw, pitch, knee);
 
         log_ << std::fixed << std::setprecision(6)
              << (now().seconds() - t0_) << "," << phase_name(phase_) << ","
@@ -549,6 +647,8 @@ class LegBenchNode : public rclcpp::Node {
              << measured_aux(measured_vel_, 2) << ","
              << measured_aux(measured_eff_, 0) << "," << measured_aux(measured_eff_, 1) << ","
              << measured_aux(measured_eff_, 2) << ","
+             << grav.x() << "," << grav.y() << "," << grav.z() << ","
+             << tau_cmd.x() << "," << tau_cmd.y() << "," << tau_cmd.z() << ","
              << (ik_failed_now_ ? 1 : 0) << "\n";
     }
 
@@ -584,8 +684,29 @@ class LegBenchNode : public rclcpp::Node {
     int ik_fail_count_ = 0;
     bool ik_failed_now_ = false;
 
+    // Effort mode (see the control_mode:=effort header note). vel_filt_ is the
+    // low-passed measured velocity the kd term uses; prev_cmd_ is the previous tick's
+    // command, differenced to get the desired velocity.
+    bool mode_effort_ = false;
+    std::array<double, 3> kp_{{30.0, 30.0, 30.0}};
+    std::array<double, 3> kd_{{0.5, 0.5, 0.5}};
+    std::array<double, 3> coulomb_{{0.286, 0.297, 0.377}};
+    std::array<double, 3> vel_filt_{{0.0, 0.0, 0.0}};
+    double vel_tau_ = 0.02, coulomb_eps_ = 0.02, effort_limit_ = 4.0;
+    double max_err_ = 0.15;
+    bool grav_only_ = false;
+    std::vector<double> prev_cmd_;
+    bool have_prev_cmd_ = false;
+
+    // Gravity model: the log column in position mode, the feedforward in effort mode.
+    // Null when the MJCF failed to load, so every use is guarded; grav_dof0_ is this
+    // leg's first dof index in the nv=12 gravity vector, set once `side` is known.
+    std::unique_ptr<dynamics::RobotModel> model_;
+    int grav_dof0_ = 9;
+
     std::ofstream log_;
     rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr pub_;
+    rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr pub_effort_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr sub_;
     rclcpp::TimerBase::SharedPtr timer_;
 };

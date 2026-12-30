@@ -23,11 +23,12 @@ class WholeBodyController {
     void reset();                                                   // zero the accumulators
     void setDynamics(const Eigen::MatrixXd& M, const Eigen::VectorXd& h);
     void setStanceContact(const Eigen::MatrixXd& Jc, const Eigen::MatrixXd& Jc_dot, const Eigen::VectorXd& v);
+    void setTorqueLimit(const Eigen::MatrixXd& M, const Eigen::VectorXd& h, const Eigen::MatrixXd& Jc, double tau_max);
     void addSwingTask(const Eigen::MatrixXd& Js, const Eigen::MatrixXd& Js_dot, const Eigen::VectorXd& v, const Eigen::Vector3d& a_des, double weight);
     // Jb is 6 x nv (baseJacobian): 3 linear rows then 3 angular. a_des and weight are
     // both 6 long; a zero weight drops that axis out of the cost entirely.
     void addStanceTask(const Eigen::MatrixXd& Jb, const Eigen::MatrixXd& Jb_dot, const Eigen::VectorXd& v, const Eigen::VectorXd& a_des, const Eigen::VectorXd& weight);
-
+    void addMinimizeTorqueTask(const Eigen::MatrixXd& M, const Eigen::VectorXd& h, const Eigen::MatrixXd& Jc, double weight);
     Status solve();                                                 // returns, so it cannot be ignored
 
     // --- results, valid only when status() == kOk ---------------------------
@@ -41,7 +42,10 @@ class WholeBodyController {
     int nv_;        // generalised coordinates (6 base + 6 joints = 12)
     int n_act_;     // actuated joints (nv_ - 6)
     int n_vars_;    // nv_ + 3   (q_ddot and one contact force)
-    int n_cons_;    // 9         (6 unactuated base rows + 3 contact rows)
+    int n_cons_;    // 9 + n_act_ (6 unactuated base rows, 3 contact rows, then one
+                    //            torque-limit inequality row per actuated joint).
+                    //            MUST stay declared after n_act_: the constructor's
+                    //            initialiser reads it, and order is declaration order.
     double reg_;
 
     // the QP, assembled fresh each tick

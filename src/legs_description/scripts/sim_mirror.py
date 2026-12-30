@@ -30,7 +30,7 @@ mirror the hardware onto itself. With no hardware state arriving, the node refus
 publish rather than guessing where the shafts are.
 
 Every published command is logged to `log_path` (default
-/home/nate/legs_ws/mirror_log.csv) with, per joint, the simulated angle, the command
+/home/nate/legs_ws/logs/mirror_log.csv) with, per joint, the simulated angle, the command
 actually sent, and the motor's measured angle. sim->cmd shows what the clamp and the
 ramp did; cmd->motor shows how well the motor tracked. Plot it with plot_mirror.py.
 Set log_path to "" to disable.
@@ -73,7 +73,7 @@ class SimMirror(Node):
         self.stale_after = float(self.declare_parameter("stale_after", 0.5).value)
 
         log_path = self.declare_parameter(
-            "log_path", "/home/nate/legs_ws/mirror_log.csv"
+            "log_path", "/home/nate/legs_ws/logs/mirror_log.csv"
         ).value
 
         self.sim_pos = None        # latest simulated positions, in self.joints order

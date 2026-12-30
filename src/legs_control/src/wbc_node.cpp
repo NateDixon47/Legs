@@ -2,6 +2,7 @@
 #include <functional>
 #include <string>
 #include <memory>
+#include <cmath>
 
 #include "rclcpp/rclcpp.hpp"
 #include "utilities/leg.hpp"
@@ -21,21 +22,6 @@
 
 using namespace std::chrono_literals;
 
-// QP whole-body controller -- Stage C.
-//
-// Structurally identical to inverse_dynamics_node, with one difference: the swing
-// leg's joint torques come from the QP instead of a 3x3 Jacobian inverse.
-//
-// All six joint torques come from the QP. There is no separate stance controller:
-// height and attitude are tasks on the base, the stance foot is held by the contact
-// constraint, and gravity compensation is implicit in the bias forces h.
-//
-//   tasks       swing foot (3) + base z/roll/pitch (3) = 6, exactly the number of
-//               free dimensions, so the tasks do not compete for weight.
-//   untasked    base x, y and yaw -- horizontal balance is the footstep planner's
-//               job via the capture point, not the stance ankle's.
-//
-// Gait state is owned by the trajectory node; this node only consumes it.
 class wbc_controller_node : public rclcpp::Node{
     public:
         wbc_controller_node() : Node("wbc_node"), z_target_(0.475), stance_(legs::Side::Right){
@@ -61,13 +47,14 @@ class wbc_controller_node : public rclcpp::Node{
             timer_ = this->create_wall_timer(2ms, std::bind(&wbc_controller_node::control_loop, this));
 
             // Distinct filenames so a WBC run does not overwrite an inverse_dynamics run.
-            log_file_.open("wbc_torque_log.csv");
-            q_log_file_.open("wbc_q_log.csv");
-            height_log_file_.open("wbc_height_log.csv");
-            rotation_log_file_.open("wbc_rot_log.csv");
-            posture_err_log_file_.open("wbc_posture_e.csv");
-            force_log_.open("wbc_force_log.csv");
-            qp_log_.open("wbc_qp_log.csv");
+            log_file_.open("logs/wbc_torque_log.csv");
+            q_log_file_.open("logs/wbc_q_log.csv");
+            height_log_file_.open("logs/wbc_height_log.csv");
+            rotation_log_file_.open("logs/wbc_rot_log.csv");
+            posture_err_log_file_.open("logs/wbc_posture_e.csv");
+            force_log_.open("logs/wbc_force_log.csv");
+            qp_log_.open("logs/wbc_qp_log.csv");
+            vel_log_.open("logs/wbc_vel_log.csv");
 
             //header
             log_file_ << "time," << "left_hip_yaw," << "left_hip_pitch," << "left_knee,"
@@ -87,6 +74,12 @@ class wbc_controller_node : public rclcpp::Node{
             qp_log_ << "time," << "solve_ok," << "fail_count,"
                     << "Fc_x," << "Fc_y," << "Fc_z,"
                     << "swing_err\n";
+
+            // Base linear velocity, the one walking signal nothing logged before. vx/vy/vz
+            // are WORLD frame, v_fwd/v_lat are the same vector in the body frame.
+            vel_log_ << "time," << "stance,"
+                     << "vx," << "vy," << "vz,"
+                     << "v_fwd," << "v_lat," << "speed," << "yaw\n";
         }
 
         ~wbc_controller_node() {
@@ -97,6 +90,7 @@ class wbc_controller_node : public rclcpp::Node{
             posture_err_log_file_.close();
             force_log_.close();
             qp_log_.close();
+            vel_log_.close();
         }
 
     private:
@@ -121,14 +115,6 @@ class wbc_controller_node : public rclcpp::Node{
             Eigen::VectorXd q_dot = state_.q_dot;
 
             const int swing0 = (stance_ == legs::Side::Left) ? 3 : 0;
-
-            // ================================================================
-            // BASE REFERENCE -- what the torso should do.
-            // These used to be PD force/moment laws mapped through J^T. Now they are
-            // just desired ACCELERATIONS handed to the QP, which derives the contact
-            // force and every joint torque itself. Gravity compensation is not here
-            // any more either -- it lives in the bias forces h.
-            // ================================================================
 
             Eigen::Vector3d p_foot = model_->footPose(stance_).translation();
             Eigen::Vector3d p_base = state_.base_pose.translation();
@@ -155,21 +141,12 @@ class wbc_controller_node : public rclcpp::Node{
             Eigen::Matrix3d R = state_.base_pose.rotation();
             Eigen::Matrix3d Rd = R_des_;
 
-            // Vee map of the skew part = a small angle rotation-vector error [roll pitch yaw].
-            // KEPT FOR LOGGING ONLY -- do not drive the task with this. Its magnitude is
-            // sin(total rotation from Rd to R), yaw included, so an untasked yaw drift
-            // crushes the roll/pitch components toward zero and the tilt correction
-            // silently fades. That is what ended the 25 s run: yaw reached -0.98 rad and
-            // roll authority fell to ~30% of nominal.
             Eigen::Matrix3d skew = 0.5 * (Rd.transpose() * R - R.transpose() * Rd);
             Eigen::Vector3d e_rot(skew(2,1), skew(0,2), skew(1,0));
 
-            // Tilt error from GRAVITY instead. g_b is world "up" in body coordinates --
-            // on hardware this is just the normalised accelerometer reading, so nothing
-            // here needs a world-frame pose.
-            //
-            // e_tilt = ez x g_b = (-g_b.y, +g_b.x, 0): its z component is identically
-            // zero, so heading cannot contaminate it at any yaw.
+            // Tilt from GRAVITY: g_b is world "up" in body coordinates, which on hardware
+            // is just the normalised accelerometer reading. e_tilt = ez x g_b has an
+            // identically zero z component, so heading cannot contaminate it at any yaw.
             const Eigen::Vector3d g_b    = R.transpose() * Eigen::Vector3d::UnitZ();
             const Eigen::Vector3d e_tilt = Eigen::Vector3d::UnitZ().cross(g_b);
 
@@ -193,6 +170,23 @@ class wbc_controller_node : public rclcpp::Node{
                 << rpy_d.y() << ","
                 << rpy_d.z()<< "\n";
 
+            // vx/vy/vz are WORLD frame: MuJoCo keeps a free joint's qvel[0:3] there,
+            // despite nav_msgs/Odometry putting twist in child_frame_id. v_fwd/v_lat are
+            // the same vector rotated into the body frame. yaw is atan2 off R, not
+            // rpy.z(), which can flip by pi with no motion -- so wbc_rot_log.csv's yaw
+            // and this one legitimately disagree. Nothing publishes /desired_vel yet,
+            // so v_fwd oscillates about 0 rather than holding a value.
+            const Eigen::Vector3d v_body = R.transpose() * v_base;
+
+            vel_log_
+                << std::fixed << std::setprecision(6)
+                << t << ","
+                << log_stance_ << ","
+                << v_base.x() << "," << v_base.y() << "," << v_base.z() << ","
+                << v_body.x() << "," << v_body.y() << ","
+                << v_base.head<2>().norm() << ","
+                << std::atan2(R(1,0), R(0,0)) << "\n";
+
             // Roll/pitch reference. Yaw is left free -- see w_base_.
             Eigen::Vector3d omega = state_.base_ang_vel;
 
@@ -214,14 +208,9 @@ class wbc_controller_node : public rclcpp::Node{
             Eigen::Vector3d p_foot_sw     = model_->footPose(swing_side).translation();
             Eigen::MatrixXd Jsw_full      = model_->footJacobian(swing_side);
             Eigen::MatrixXd Jsw_dot_full  = model_->footJacobianDot(swing_side);
-            // baseJacobian()'s angular rows are R (body -> world). The tilt task is
-            // expressed in the body frame, so replace them with the identity: MuJoCo
-            // stores free-joint qvel[3:6] as BODY-frame angular velocity, so I is the
-            // correct map there. Linear rows are [I|0|0] already and stay world-frame,
-            // which is what the height task wants ("up" comes from the same IMU).
-            //
-            // Both blocks are then constant, so Jb_dot is exactly zero -- consistent
-            // with baseJacobianDot()*v being identically zero anyway (w x w = 0).
+            // baseJacobian()'s angular rows are R (body -> world), but the tilt task is in
+            // the body frame and MuJoCo stores qvel[3:6] there too, so I is the correct
+            // map. Linear rows are [I|0|0] already. Both blocks constant, so Jb_dot = 0.
             Eigen::MatrixXd Jb = model_->baseJacobian();
             Jb.block(3, 3, 3, 3).setIdentity();
             const Eigen::MatrixXd Jb_dot = Eigen::MatrixXd::Zero(6, model_->nv());
@@ -252,8 +241,10 @@ class wbc_controller_node : public rclcpp::Node{
             wbc_->reset();
             wbc_->setDynamics(model_->massMatrix(), model_->biasForces());
             wbc_->setStanceContact(model_->footJacobian(stance_), model_->footJacobianDot(stance_), v);
+            wbc_->setTorqueLimit(model_->massMatrix(), model_->biasForces(), model_->footJacobian(stance_), torque_max);
             wbc_->addSwingTask(Jsw_full, Jsw_dot_full, v, x_ddot, swing_weight_);
             wbc_->addStanceTask(Jb, Jb_dot, v, base_acc_, w_base_);
+            wbc_->addMinimizeTorqueTask(model_->massMatrix(), model_->biasForces(), model_->footJacobian(stance_), torque_min_weight);
 
             const bool ok = (wbc_->solve() == control::WholeBodyController::Status::kOk);
             
@@ -395,25 +386,23 @@ class wbc_controller_node : public rclcpp::Node{
         Eigen::Vector3d Kd_s {80.0, 64.0, 64.0};         // N.s/m   damping on measured velocity
         Eigen::Vector3d Kff_s {80.0, 64.0, 100.0};        // N.s/m   feedforward on v_des
 
-        // QP parameters.
-        //
-        // reg must stay >= 1e-4 while the swing task is the only one: it makes P
-        // rank 15 instead of rank 3. Below that OSQP reports dual infeasible and
-        // returns garbage. Lower it once Stage D adds CoM and orientation tasks.
+        // reg must stay >= 1e-4 while the swing task is the only one: it makes P rank 15
+        // instead of rank 3, below which OSQP reports dual infeasible and returns garbage.
         double wbc_reg_ {1e-4};
+        
+        double torque_max {60.0};
 
         // 2.0 because addSwingTask uses P += w*J'J rather than 2w*J'J, so the
         // effective weight is w/2. This value reproduces the Stage C reference
         // torques [-24.05, 4.80, -19.23 | -3.01, 1.86, 1.23].
         double swing_weight_ {2.0};
+        double torque_min_weight {0.5};
 
-        // Base-task weights, one per axis of baseJacobian:
-        //   [x, y, z | roll, pitch, yaw]
-        // x, y and yaw are deliberately ZERO -- horizontal balance and heading are
-        // the footstep planner's job, and tasking them fights the capture point.
-        // That leaves 3 base dimensions + 3 swing = 6, exactly the free dimensions,
-        // so the tasks do not compete and the magnitude barely matters above ~5.
-        double w_base_z_  {10.0};
+        // Base-task weights, one per axis of baseJacobian: [x, y, z | roll, pitch, yaw].
+        // x, y and yaw are deliberately ZERO -- horizontal balance and heading belong to
+        // the footstep planner, and tasking them fights the capture point. That leaves
+        // 3 base + 3 swing = 6, exactly the free dimensions, so the tasks do not compete.
+        double w_base_z_  {20.0};
         double w_base_rp_ {10.0};
         Eigen::VectorXd w_base_ = Eigen::VectorXd::Zero(6);
 
@@ -463,6 +452,7 @@ class wbc_controller_node : public rclcpp::Node{
         std::ofstream posture_err_log_file_;
         std::ofstream force_log_;
         std::ofstream qp_log_;
+        std::ofstream vel_log_;
 
 };
 

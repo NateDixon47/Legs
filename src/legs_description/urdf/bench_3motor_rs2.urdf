@@ -140,7 +140,7 @@
          zeroing procedure, NOT for running a trajectory.
 
            direction           -1, -1, +1           <- DETERMINED 2026-12-06
-           position_offset     see each joint         <- DETERMINED 2026-12-06 (rough)
+           position_offset     see each joint         <- RE-DETERMINED 2026-12-12
            command_position_*   +/-12.5 rad           <- DELIBERATELY WIDE
 
          The wide limits are not an oversight and must not be tightened yet. With
@@ -244,10 +244,22 @@
            direct drive, so this is 1.0 throughout. A belt can still REVERSE rotation;
            that is `direction` above, not this. -->
       <param name="gear_ratio">1.0</param>
-      <!-- MEASURED 2026-12-06. Reference pose: leg in the fore-aft plane through the
-           hip, no lateral splay, which is q_yaw = 0 (at zero the foot sits 0.002 mm
-           laterally off the hip). Reported -1.74206, so offset = 0 - (-1.74206). -->
-      <param name="position_offset">1.74206</param>
+      <!-- RE-MEASURED 2026-12-12 after reassembling the leg into the new rig; the old
+           value was 1.74206 and the reassembly moved this joint by 60.38 deg, so every
+           angle on this axis was wrong until now. Reference pose unchanged: leg in the
+           fore-aft plane through the hip, no lateral splay, which is q_yaw = 0 (at zero
+           the foot sits 0.002 mm laterally off the hip). q_yaw is exactly the leg's
+           side-to-side tilt from vertical, 1:1, so a level on the femur or the tibia
+           reads this joint directly. Leg set plumb by eye, reported -1.05385, so
+           offset = 0 - (-1.05385) + 1.74206.
+           Cross-checked two ways: holding the leg out at 90 deg implied 2.79321, and
+           this plumb hang gives 2.79592 - two independent eyeball measurements agreeing
+           to 0.15 deg. A third method, bracketing the gravity equilibrium by letting
+           friction stop the leg from each side, gave 2.97641 and is the ODD ONE OUT by
+           10.5 deg; it is the only one that depends on the model's lateral CoM, and the
+           hw sweeps never had the arc to validate the mass loading this axis, so trust
+           the geometry, not that number. -->
+      <param name="position_offset">2.79592</param>
 
       <!-- The joint's DESIGN ENVELOPE from bipedal.xml, replacing the +/-12.5
            commissioning value now that position_offset is set. Deliberately NOT the
@@ -260,12 +272,45 @@
 
       <!-- Effort bound set even though this rig runs in position mode, because the
            default is the FULL profile range of +/-60 Nm and effort_controller is declared
-           in the yaml. Worst-case gravity on this leg is about 4.3 Nm, so 8 Nm is enough
-           to hold it and far too little to throw it. Raise deliberately when the torque
-           identification work starts; do not discover the default by switching to the
-           effort controller. -->
-      <param name="command_effort_min">-8.0</param>
-      <param name="command_effort_max">8.0</param>
+           in the yaml. TIGHTENED 8.0 -> 2.0 on 2026-12-12. Worst-case gravity over the
+           leg's whole joint range is 0.9843 Nm, swept on a 25^3 grid of the bipedal.xml
+           ranges with the corrected inertials: 0.9837 at hip_yaw (q = 1.570, -0.093,
+           0.214), 0.9843 at hip_pitch (q = 0.018, -1.728, 0.214), 0.2499 at the knee.
+           The 4.3 Nm this comment used to claim came from the pre-2026-12-12 femur
+           inertial, which was wrong by a frame error; see the INERTIALS note in
+           mujoco/bipedal.xml.
+
+           RAISED 2.0 -> 4.0 on 2026-12-12, which is the step that comment anticipated:
+           peak torque across the four validated sim bench runs was 2.86 Nm, so 2.0 Nm
+           could not have carried a trajectory. The gravity load is only part of the
+           budget. Measured the same day at home (-0.125, -0.9, 1.60), BREAKAWAY friction
+           is (0.53, 0.55, 0.70-1.04) Nm against gravity of (-0.322, -0.361, +0.143) Nm,
+           so friction is 1.5x gravity on the hips and 5-7x at the knee. Worst-case
+           gravity 0.98 + breakaway 0.55 is already 1.53 Nm before any tracking effort,
+           which left 2.0 Nm with almost no margin.
+
+           Raised 4.0 -> 10.0 on 2026-12-13 for PD gain tuning, then PUT BACK to 5.0 the
+           same evening. The tuning reason was real: at kp=50 a 3.0 Nm clamp saturates at
+           0.06 rad (3.4 deg) of error, so the gain sweeps were measuring saturation and
+           not loop gain, and 10.0 Nm let a 10 deg disturbance be answered linearly. But
+           10.0 is not a resting state. It was left at 10.0 with leg_bench_node's
+           effort_limit defaulted to 8.0 and max_tracking_error passed as 0.0, and a
+           trajectory speed increase (period 4.0 -> 1.5 s) on that configuration drove the
+           leg hard enough to need an emergency stop. Nothing was severely damaged, but
+           the lesson is the configuration, not the speed: an untested trajectory change
+           belongs behind the guard and the lower clamp.
+
+           5.0 sits just above leg_bench_node's 4.0 Nm effort_limit default so the NODE
+           clamp is always what binds. That matters because the driver REJECTS an
+           out-of-range command rather than clamping it, and a rejection calls
+           disable_active_commands(), kills the command stream, expires the motor watchdog
+           and drops the leg limp. This bound should only ever catch a bug in that node.
+           For reference: the validated trajectory peak is 2.86 Nm and worst-case gravity
+           plus breakaway is 1.53 Nm, so 4.0 Nm is ample for running. Raise both numbers
+           again ONLY for gain identification, and put them back afterwards.
+           Do not discover the +/-60 Nm default by switching to the effort controller. -->
+      <param name="command_effort_min">-5.0</param>
+      <param name="command_effort_max">5.0</param>
 
       <!-- All three command interfaces are required: the driver rejects a partial set,
            even though only position is claimed at first. -->
@@ -299,12 +344,15 @@
            foot 58 mm forward. Opposite to the model, so -1. -->
       <param name="direction">-1</param>
       <param name="gear_ratio">1.0</param>
-      <!-- MEASURED 2026-12-06. Reference pose: FEMUR LEVELLED VERTICAL, which is NOT
-           q_pitch = 0. At true zero the femur tilts 10.40 deg forward and the foot sits
-           49.8 mm forward of the hip; femur-vertical is q_pitch = -0.18144. So
-           offset = -0.18144 - (-1.18329). Getting this reference wrong is a 10 deg,
-           ~80 mm error, so do not assume "hanging plumb" means zero. -->
-      <param name="position_offset">1.00185</param>
+      <!-- RE-MEASURED 2026-12-12 after reassembling the leg into the new rig; the old
+           value was 1.00185 and this joint moved only 4.37 deg, so the hip pitch mount
+           survived the rebuild. Reference pose unchanged: FEMUR LEVELLED VERTICAL, which
+           is NOT q_pitch = 0. At true zero the femur tilts 10.40 deg forward and the
+           foot sits 49.8 mm forward of the hip; femur-vertical is q_pitch = -0.18144.
+           Reported -0.10513, so offset = -0.18144 - (-0.10513) + 1.00185. Getting this
+           reference wrong is a 10 deg, ~80 mm error, so do not assume "hanging plumb"
+           means zero. -->
+      <param name="position_offset">0.92554</param>
       <!-- The joint's DESIGN ENVELOPE from bipedal.xml, replacing the +/-12.5
            commissioning value now that position_offset is set. Deliberately NOT the
            trajectory range: leg_bench_node ramps from the MEASURED pose, which can
@@ -313,8 +361,8 @@
            designed to go while still containing the whole ramp. -->
       <param name="command_position_min">-2.00</param>
       <param name="command_position_max">0.18</param>
-      <param name="command_effort_min">-8.0</param>
-      <param name="command_effort_max">8.0</param>
+      <param name="command_effort_min">-5.0</param>
+      <param name="command_effort_max">5.0</param>
       <command_interface name="position"/>
       <command_interface name="velocity"/>
       <command_interface name="effort"/>
@@ -343,11 +391,34 @@
            standing TODO at leg.cpp:49. -->
       <param name="direction">1</param>
       <param name="gear_ratio">1.0</param>
-      <!-- MEASURED 2026-12-06, EYEBALLED at full extension (q_knee = 0), not set
-           against a hard stop. Reported 0.33570, so offset = 0 - 0.33570. This one
-           carries whatever error is in judging "straight" and is the least trustworthy
-           of the three; it gets redone with the whole-robot zeroing mount. -->
-      <param name="position_offset">-0.33570</param>
+      <!-- RE-MEASURED 2026-12-12. The old value was -0.33570 and this is a +14.65 deg
+           CORRECTION OF A STANDING ERROR, not a consequence of the reassembly: the raw
+           motor reading barely moved (0.33570 on 2026-12-06 vs 0.30124 today, 1.97 deg
+           apart). The 2026-12-06 note assumed "full extension" meant q_knee = 0. It does
+           not. The knee axis sits 51.65 mm FORWARD of the hip pitch axis - the belt-drive
+           dogleg - so at q = 0 the femur leans 10.396 deg forward and the shank 2.285 deg
+           back, an included angle of 12.680 deg. A visually STRAIGHT leg is therefore
+           q_knee = +0.22131, not 0. Geometry from bipedal.xml: hip->knee
+           (0.05165, 0, -0.28154), knee->right_foot site (-0.01196, 0, -0.29977).
+           Reported -0.03446 at plumb, so offset = 0.22131 - (-0.03446) + (-0.33570).
+           This assumes "straight" means thigh and shank COLINEAR rather than against a
+           mechanical stop at q_knee = 0. The 1.97 deg scatter between two eyeballed
+           judgements is the signature of eyeballing, not of a stop, which would repeat
+           to a fraction of a degree. CONFIRM by pushing the knee past visually-straight:
+           if it keeps going, colinear is the right reference and this value stands; if it
+           hits a stop right at straight, revert to -0.33570.
+           TESTED AND REJECTED 2026-12-12: this 0.256 rad bias looked like a candidate
+           explanation for the unexplained 28% knee gravity excess (slope 1.279 +/- 0.096),
+           so the shape test was re-run on the 2026-12-07 hw_sweep CSVs over knee shifts
+           of -0.40 .. +0.26 rad. The slope never approaches 1.0; it bottoms at 1.226 in a
+           very shallow minimum near -0.25 while the constant offset term gets WORSE
+           (+0.044 -> +0.122 Nm), and the nominal +0.256 shift makes it worse still
+           (1.403). The knee gravity excess is therefore a real property of that joint's
+           torque, not a kinematic bias - do not re-open it by re-weighing parts. The same
+           insensitivity means that test cannot adjudicate this offset either way; only the
+           push-past-straight check above decides it.
+           Still gets redone with the whole-robot zeroing mount. -->
+      <param name="position_offset">-0.07993</param>
       <!-- The joint's DESIGN ENVELOPE from bipedal.xml, replacing the +/-12.5
            commissioning value now that position_offset is set. Deliberately NOT the
            trajectory range: leg_bench_node ramps from the MEASURED pose, which can
@@ -356,8 +427,8 @@
            designed to go while still containing the whole ramp. -->
       <param name="command_position_min">0.00</param>
       <param name="command_position_max">2.57</param>
-      <param name="command_effort_min">-8.0</param>
-      <param name="command_effort_max">8.0</param>
+      <param name="command_effort_min">-5.0</param>
+      <param name="command_effort_max">5.0</param>
       <command_interface name="position"/>
       <command_interface name="velocity"/>
       <command_interface name="effort"/>

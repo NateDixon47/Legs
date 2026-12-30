@@ -22,7 +22,7 @@ import sys
 import pandas as pd
 import matplotlib.pyplot as plt
 
-csv_path = sys.argv[1] if len(sys.argv) > 1 else "/home/nate/legs_ws/cp_log.csv"
+csv_path = sys.argv[1] if len(sys.argv) > 1 else "/home/nate/legs_ws/logs/cp_log.csv"
 df = pd.read_csv(csv_path)
 
 t = df["time"] - df["time"].iloc[0]

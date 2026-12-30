@@ -16,9 +16,9 @@ import sys
 import pandas as pd
 import matplotlib.pyplot as plt
 
-height_path = sys.argv[1] if len(sys.argv) > 1 else "/home/nate/legs_ws/height_log.csv"
-rot_path    = sys.argv[2] if len(sys.argv) > 2 else "/home/nate/legs_ws/rot_log.csv"
-err_path    = sys.argv[3] if len(sys.argv) > 3 else "/home/nate/legs_ws/posture_e.csv"
+height_path = sys.argv[1] if len(sys.argv) > 1 else "/home/nate/legs_ws/logs/height_log.csv"
+rot_path    = sys.argv[2] if len(sys.argv) > 2 else "/home/nate/legs_ws/logs/rot_log.csv"
+err_path    = sys.argv[3] if len(sys.argv) > 3 else "/home/nate/legs_ws/logs/posture_e.csv"
 
 hdf = pd.read_csv(height_path)
 rdf = pd.read_csv(rot_path)

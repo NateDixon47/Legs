@@ -19,14 +19,11 @@
 
 using namespace std::chrono_literals;
 
-// Whole-body torque controller.
+// Whole-body torque controller. Superseded by wbc_node; kept for comparison.
 //
 //   stance leg - gravity compensation + torso height PD + torso orientation PD,
 //                mapped to joint torques through the stance foot Jacobian.
-//   swing leg  - task-space (Cartesian) impedance about the reference published by
-//                the trajectory node, mapped with J^T.
-//
-// Gait state is owned by the trajectory node; this node only consumes it.
+//   swing leg  - task-space impedance about the trajectory node's reference, J^T.
 class controller_node : public rclcpp::Node{
     public:
         controller_node() : Node("controller_node"), z_target_(0.475), stance_(legs::Side::Right){
@@ -47,12 +44,12 @@ class controller_node : public rclcpp::Node{
 
             timer_ = this->create_wall_timer(2ms, std::bind(&controller_node::stance_control, this));
 
-            log_file_.open("torque_log.csv");
-            q_log_file_.open("q_log.csv");
-            height_log_file_.open("height_log.csv");
-            rotation_log_file_.open("rot_log.csv");
-            posture_err_log_file_.open("posture_e.csv");
-            force_log_.open("force_log.csv");
+            log_file_.open("logs/torque_log.csv");
+            q_log_file_.open("logs/q_log.csv");
+            height_log_file_.open("logs/height_log.csv");
+            rotation_log_file_.open("logs/rot_log.csv");
+            posture_err_log_file_.open("logs/posture_e.csv");
+            force_log_.open("logs/force_log.csv");
 
             //header
             log_file_ << "time," << "left_hip_yaw," << "left_hip_pitch," << "left_knee,"
@@ -106,14 +103,10 @@ class controller_node : public rclcpp::Node{
             const int swing0 = (stance_ == legs::Side::Left) ? 3 : 0;
 
             // --- stance-foot force feedback ---------------------------------
-            // F is the ground-reaction force the stance foot applies to the body,
-            // in the world frame (+z up), same convention as the height controller.
-            // p_base is the CoM proxy (the CoM sits in the torso); we regulate it
-            // relative to the stance foot.
-            //
-            // NOTE: the horizontal (ankle / CoP) strategy and its friction-cone clamp
-            // were tried and removed -- stance-foot xy forces were destabilising. See
-            // commit 9b6be28 to restore them.
+            // F is the stance foot's ground-reaction force on the body, world frame
+            // (+z up). p_base is the CoM proxy, regulated relative to the stance foot.
+            // The horizontal (ankle/CoP) strategy was tried and removed as
+            // destabilising; see commit 9b6be28 to restore it.
             Eigen::Vector3d p_foot = model_->footPose(stance_).translation();
             Eigen::Vector3d p_base = state_.base_pose.translation();
             Eigen::Vector3d v_base = state_.base_lin_vel;

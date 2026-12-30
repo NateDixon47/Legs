@@ -79,10 +79,22 @@
 # Torque target in Nm, and the reason this migration is worth doing: it is the path to
 # running wbc_node's torques on hardware, which the old stack never had.
 #
-# TREAT THIS AS DANGEROUS UNTIL PROVEN. Range is the full RS03 CAN range, +/-60 Nm, since
-# no command_effort_min/max is set in the URDF, and a torque command on a loose bench
-# motor accelerates it with nothing to push against. Set command_effort_min/max in the
-# URDF to something small before the first switch to this controller.
+# TREAT THIS AS DANGEROUS UNTIL PROVEN. It was unbounded until 2026-12-14 -- the full
+# +/-60 Nm CAN range, because no command_effort_min/max was set in the URDF. It is now
+# bounded to +/-7.0 there, and pendulum_node clamps to 4.0 inside that.
+#
+# THE ORDERING IS LOAD-BEARING: the driver REJECTS an out-of-range effort rather than
+# clamping it, and a rejection calls disable_active_commands(), which kills the command
+# stream, expires the motor watchdog and drops the arm. So the node's clamp must always
+# bind FIRST and the URDF bound must never bind in normal use:
+#     pendulum_node effort_limit  4.0   clamps
+#     URDF command_effort         7.0   rejects
+#     RS03 profile               60.0
+# Lower the NODE's limit to make a run gentler; never raise it to meet the URDF.
+#
+# pendulum_hw.launch.py drives this controller for the pendulum rig and streams a command
+# BEFORE the switch, which is required: effort seeds to ZERO on claim (driver.cpp:450),
+# unlike position, which seeds from feedback.
 /bench/effort_controller:
   ros__parameters:
     type: forward_command_controller/ForwardCommandController

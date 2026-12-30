@@ -1,0 +1,34 @@
+# Position PID gains for the MuJoCo plugin on the simulated pendulum rig.
+#
+# ONLY used when control_mode:=position. The pendulum's whole point is effort mode, where
+# the plugin constructs these objects and never evaluates them
+# (mujoco_system_interface.cpp:1201-1205) -- so this file exists to keep the plugin happy
+# and to allow a position-mode sanity check against the same arm.
+#
+# Structure matches bench_leg_pids.yaml; the /**: wildcard and the ros__parameters /
+# pid_gains / position nesting are required by the plugin's parameter loader.
+#
+# p = 100.0 matches pendulum_node's default kp (lowered from 200 on 2026-12-14, when
+# enabling the sim's transport delay showed 200 oscillates). d is NOT guessed:
+# critical damping for this arm is 2*sqrt(p * I) = 2*sqrt(100 * 0.150) = 7.75.
+#
+# i = 0.0 deliberately, for the same reason as the leg: the RS03 has no integrator in run
+# mode 0, so adding one here would make the sim track better than the hardware can and
+# invalidate the comparison. The gravity sag a pure P term leaves is a real effect worth
+# measuring on both sides -- on this arm it is m*g*r/p = 3.178/100 = 0.0318 rad (1.82 deg)
+# at horizontal.
+#
+# u_clamp is +/-60 N.m to match both pendulum.xml's actuator range and the RS03's own
+# limit. The clamp that actually protects the rig is pendulum_node's effort_limit.
+/**:
+  ros__parameters:
+    pid_gains:
+      position:
+        arm_joint:
+          p: 100.0
+          i: 0.0
+          d: 7.75
+          u_clamp_max: 60.0
+          u_clamp_min: -60.0
+          i_clamp_max: 0.0
+          i_clamp_min: 0.0

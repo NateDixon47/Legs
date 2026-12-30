@@ -15,6 +15,7 @@ find_package(sensor_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(legs_dynamics REQUIRED)
 find_package(osqp REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 
 add_executable(ik_node src/ik_node.cpp)
 add_executable(torque_node src/torque_node.cpp)
@@ -22,9 +23,17 @@ add_executable(controller_node src/controller_node.cpp)
 add_executable(traj_node src/traj_node.cpp)
 add_executable(inverse_dynamics src/inverse_dynamics.cpp)
 add_executable(wbc_node src/wbc_node.cpp src/wbc.cpp)
-# Position-mode leg bench: analytic IK only, no dynamics, so it needs the same
-# dependency set as ik_node (utilities for legs::Leg) and NOT legs_dynamics/osqp.
+# Position-mode leg bench: the COMMAND path is analytic IK only, so no osqp and no QP.
+# It does link legs_dynamics, but solely to LOG MuJoCo's g(q) beside the measured
+# effort (see the GRAVITY LOGGING note in leg_bench_node.cpp) - nothing in the command
+# path uses it. legs_dynamics pulls mujoco_vendor and eigen, not osqp. ament_index_cpp
+# is for resolving the bench MJCF out of legs_description's share directory.
 add_executable(leg_bench_node src/leg_bench_node.cpp)
+
+# Single-motor pendulum test rig: gravity feedforward + PD, one joint, no IK and no
+# dynamics library. Gravity here is m*g*r*sin(q) in closed form, which is the whole
+# point of the rig -- a trustworthy gravity model, measured rather than taken from CAD.
+add_executable(pendulum_node src/pendulum_node.cpp)
 
 
 # trajectory_generator.hpp lives in THIS package's include/, so it needs an include
@@ -77,6 +86,14 @@ ament_target_dependencies(leg_bench_node
   rclcpp
   utilities
   std_msgs
+  sensor_msgs
+  legs_dynamics
+  ament_index_cpp)
+
+
+ament_target_dependencies(pendulum_node
+  rclcpp
+  std_msgs
   sensor_msgs)
 
 
@@ -116,6 +133,9 @@ install(TARGETS wbc_node
   DESTINATION lib/${PROJECT_NAME})
 
 install(TARGETS leg_bench_node
+  DESTINATION lib/${PROJECT_NAME})
+
+install(TARGETS pendulum_node
   DESTINATION lib/${PROJECT_NAME})
 
 

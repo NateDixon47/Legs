@@ -32,7 +32,7 @@ the easy way to make this rig do something violent.
 Usage, with the component active and both controllers switched on:
 
     ros2 run legs_description goto_position.py --ros-args \\
-        -p joints:="[left_hip_pitch]" -p log_path:=/home/nate/legs_ws/goto_log.csv
+        -p joints:="[left_hip_pitch]" -p log_path:=/home/nate/legs_ws/logs/goto_log.csv
 
 Log columns: time, step, t_since_cmd, then per joint
     <j>_cmd, <j>_motor, <j>_motor_vel, <j>_motor_eff
@@ -75,7 +75,7 @@ class GotoPosition(Node):
         self.limit = float(self.declare_parameter("limit", 6.5).value)
 
         log_path = self.declare_parameter(
-            "log_path", "/home/nate/legs_ws/goto_log.csv"
+            "log_path", "/home/nate/legs_ws/logs/goto_log.csv"
         ).value
 
         self.hw_pos = None       # latest measured positions, in self.joints order

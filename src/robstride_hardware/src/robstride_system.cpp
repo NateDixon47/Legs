@@ -210,11 +210,9 @@ hardware_interface::return_type RobstrideSystem::write(const rclcpp::Time &, con
     }
 
     if (!motor_interface_->write_commands(commands_)) {
-        // Either the frame never went out, or ERR_OVERRUN - in which case the SDK has already
-        // called stop() on that motor and it stays disabled until initialize() runs again.
-        // Reporting ERROR makes the resource manager drop this component's interfaces, which
-        // otherwise surfaces only as a rejected controller switch; see the SDK's own stderr
-        // line just above this one for which motor and which failure.
+        // Either the frame never went out, or ERR_OVERRUN -- in which case the SDK has
+        // already stopped that motor until initialize() runs again. Reporting ERROR makes
+        // the resource manager drop this component's interfaces.
         RCLCPP_ERROR(rclcpp::get_logger(info_.name),
                      "write(): write_commands() failed; this component is being torn down.");
         return hardware_interface::return_type::ERROR;

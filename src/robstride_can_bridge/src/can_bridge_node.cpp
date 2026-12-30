@@ -1,56 +1,16 @@
 // Bridge between the RobStride CH340 USB-CAN adapter and can_msgs/Frame topics.
 //
-// robstride_ros2_control's driver does not open a CAN device itself: it publishes raw
-// frames on one topic and subscribes to replies on another, so that any transport can sit
-// underneath. On a machine with a SocketCAN adapter that transport is ros2_socketcan. This
-// adapter is a CH340 serial converter speaking RobStride's own 17-byte AT framing, which
-// the kernel cannot present as a can0 interface, so this node is the transport instead.
-//
 //   /to_can_bus   (subscribed)  -> SerialTransport::transmit()  -> /dev/ttyUSB0
 //   /from_can_bus (published)   <- SerialTransport::receive()   <- /dev/ttyUSB0
 //
-// The framing itself is NOT reimplemented here. SerialTransport in the RobStride SDK
-// already does it in both directions and is the one part of that SDK that has been
-// exercised against real motors, so this node is only a type conversion plus a receive
-// loop. Replacing this node with ros2_socketcan later requires no change above it.
+// The driver publishes raw frames rather than opening a CAN device, so any transport
+// can sit underneath. This adapter's 17-byte AT framing cannot be presented as a can0
+// interface, so this node stands in for ros2_socketcan. The framing itself is not
+// reimplemented here -- SerialTransport in the RobStride SDK does it.
 //
-// Topic parameter names deliberately match the hardware component's own params, so the
-// URDF and this node can be read side by side. They are named from the DRIVER's point of
-// view: can_tx_topic is what the driver transmits on, which is this node's input.
-//
-// TRANSMIT PACING, and why this node is no longer a straight pass-through.
-//
-// The adapter silently drops REPLIES when commands are transmitted closer together than
-// about 1.5 ms. Measured 2026-12-06 against the three-motor right leg (ids 2/3/4), at
-// 100 Hz per motor, motors de-energized, 2 s per point:
-//
-//     gap between frames | replies delivered
-//     0.00 ms            | 66.7%     <- the driver's natural burst
-//     0.50 ms            | 75.2%
-//     1.00 ms            | 85.5%
-//     1.25 ms            | 97.7%
-//     1.50 ms            | 100.0%
-//
-// This is NOT bandwidth. 1.5 ms per frame is ~667 frames/s, where 17-byte AT frames at
-// 921600 baud allow ~6776; the link sits near 20% utilisation and still loses frames.
-// Commanding one motor at a time delivers ~100% at any rate, so the loss only appears
-// when several frames go out back to back.
-//
-// Left unpaced it breaks activation outright. The driver's enable_and_confirm_all() sends
-// three enables inside ~1 ms, one is dropped, that motor never leaves Reset, and
-// on_activate fails with "Not all motors entered Run mode". WHICH motor fails is random,
-// so it reads like a different dead motor on every attempt, and the driver's retry does
-// not recover it. The same mechanism makes write_and_confirm_parameter() need a retry on
-// its first read, because the write and the read are also sent back to back.
-//
-// So on_tx() no longer transmits. It converts and queues; a dedicated thread drains the
-// queue no faster than min_tx_gap_us. Pacing here rather than in the driver fixes every
-// caller at once, including diagnostic scripts, and keeps the vendored driver untouched.
-//
-// The cost is latency: a three-joint command burst now takes ~3 ms to leave, on top of
-// the ~3.7 ms round trip already measured. The ceiling it implies is 1/(N * 1.5 ms), so
-// 222 Hz for 3 motors and only 56 Hz for 12 - a real constraint on the full robot, and a
-// property of this adapter rather than of the motors or the CAN wire.
+// TRANSMIT PACING: the adapter silently drops replies below a ~1.5 ms frame gap, so
+// on_tx() only queues and tx_thread_ drains at min_tx_gap_us. Implied ceiling is
+// 1/(N * 1.5 ms) -- 222 Hz for 3 motors, 56 Hz for 12. See docs/notes.md.
 
 #include <atomic>
 #include <chrono>
@@ -101,18 +61,13 @@ public:
   {
     port_name_ = declare_parameter<std::string>("port", "/dev/ttyUSB0");
 
-    // Absolute defaults on purpose. The driver creates its OWN un-namespaced node
-    // (<component_name>_can_transport), so its relative "to_can_bus" resolves to
-    // /to_can_bus no matter what namespace ros2_control_node runs in. Launching this
-    // bridge inside /bench with relative names would put it on /bench/to_can_bus and
-    // nothing would connect, with no error from either side.
+    // Absolute on purpose: the driver creates its own un-namespaced node, so its relative
+    // "to_can_bus" resolves to /to_can_bus whatever namespace this bridge runs in.
     const std::string tx_topic = declare_parameter<std::string>("can_tx_topic", "/to_can_bus");
     const std::string rx_topic = declare_parameter<std::string>("can_rx_topic", "/from_can_bus");
 
-    // The driver's own QoS is hardcoded KeepLast(max(32, motors*4)) on its publisher and
-    // KeepLast(can_rx_qos_depth) on its subscriber, both RELIABLE and VOLATILE. These
-    // must be compatible or DDS drops everything SILENTLY: a BEST_EFFORT publisher
-    // against the driver's RELIABLE subscriber delivers nothing and reports nothing.
+    // Must stay compatible with the driver's RELIABLE/VOLATILE endpoints -- a BEST_EFFORT
+    // publisher against its RELIABLE subscriber delivers nothing and reports nothing.
     const int qos_depth = declare_parameter<int>("qos_depth", 64);
 
     // receive() hardcodes poll(..., 0) and returns ERR_TIMEOUT when no complete 17-byte
@@ -120,19 +75,13 @@ public:
     // empty case sleeps; see rx_loop().
     rx_poll_us_ = declare_parameter<int>("rx_poll_us", 200);
 
-    // Minimum interval between two transmitted frames. 1500 us is the measured floor
-    // for 100% reply delivery (see the table at the top of this file); 1250 gave 97.7%,
-    // which is not good enough when a single dropped enable fails activation. Raise it if
-    // a different adapter turns out to be slower. Setting it to 0 restores the old
-    // unpaced behaviour, which is useful only for reproducing the fault.
+    // 1500 us is the measured floor for 100% reply delivery; 1250 gave 97.7%, which is not
+    // good enough when one dropped enable fails activation. 0 restores the old behaviour.
     min_tx_gap_us_ = declare_parameter<int>("min_tx_gap_us", 1500);
 
-    // Frames waiting to be transmitted. At 150 Hz x 3 motors the driver offers 450
-    // frames/s against a paced capacity of ~667, so this queue should sit near zero and a
-    // nonzero tx_depth_peak in the stats line means the commanded rate is too high for
-    // the adapter. 64 frames is ~96 ms of backlog at the 1.5 ms gap: deep enough to
-    // absorb the activation burst, shallow enough that a sustained overload is capped at
-    // ~96 ms of staleness instead of growing without bound.
+    // 64 frames is ~96 ms of backlog at the 1.5 ms gap: deep enough for the activation
+    // burst, shallow enough to cap staleness. A nonzero tx_depth_peak in the stats line
+    // means the commanded rate is too high for the adapter.
     tx_queue_max_ = static_cast<size_t>(declare_parameter<int>("tx_queue_max", 64));
 
     // 0 disables the periodic counter log.
@@ -174,15 +123,10 @@ public:
     stop();
   }
 
-  // Opens the port and starts the receive thread. Separate from the constructor so a dead
-  // port is a clean exit with one error line, not a half-built node that spins forever
-  // publishing nothing.
-  //
+  // Separate from the constructor so a dead port is a clean exit, not a half-built node.
   // Must succeed BEFORE the hardware component configures: the driver's
-  // wait_for_endpoints() polls for a live peer on both topics and gives up after
-  // startup_connection_timeout_ms (3000 by default). SerialTransport::connect() also
-  // sends the adapter's AT+AT mode command and then sleeps 500 ms, so this call is not
-  // instant.
+  // wait_for_endpoints() gives up after startup_connection_timeout_ms (3000 default), and
+  // SerialTransport::connect() itself sleeps 500 ms after the AT+AT mode command.
   bool open()
   {
     port_ = std::make_shared<robstride::SerialTransport>(port_name_);
@@ -233,26 +177,20 @@ private:
 
     struct can_frame frame {};
 
-    // CAN_EFF_FLAG is not optional: SerialTransport::transmit() returns
-    // ERR_PROTOCOL_MISMATCH without it and sends nothing.
-    //
-    // CAN_EFF_MASK keeps all 29 bits. Masking this to 11 bits would still "work" in
-    // position mode while silently zeroing every torque command, because the driver puts
-    // the torque feed-forward in ID bits 23..8, not in the data bytes.
+    // CAN_EFF_FLAG is not optional -- transmit() returns ERR_PROTOCOL_MISMATCH without it.
+    // CAN_EFF_MASK keeps all 29 bits: masking to 11 would silently zero every torque
+    // command, since the driver puts the torque feedforward in ID bits 23..8.
     frame.can_id = (msg->id & CAN_EFF_MASK) | CAN_EFF_FLAG;
     frame.can_dlc = msg->dlc > 8 ? 8 : msg->dlc;
     std::memcpy(frame.data, msg->data.data(), 8);
 
     // Queued, not transmitted: the adapter drops replies if frames follow each other
-    // too closely, so tx_loop() is what paces them onto the wire. See the header.
+    // too closely, so tx_loop() is what paces them onto the wire. See docs/notes.md.
     {
       std::lock_guard<std::mutex> lock(tx_mutex_);
 
-      // Full queue means the driver is offering frames faster than the adapter can take
-      // them. Drop the OLDEST rather than refusing the newest: for a control stream the
-      // freshest command is the one worth sending, and bounding the queue bounds the
-      // staleness of whatever does go out. Either choice loses a frame, which is why
-      // tx_dropped_ is reported loudly rather than counted quietly.
+      // Drop the OLDEST: for a control stream the freshest command is the one worth
+      // sending, and bounding the queue bounds staleness. Reported loudly, not quietly.
       if (tx_queue_.size() >= tx_queue_max_) {
         tx_queue_.pop_front();
         ++tx_dropped_;
@@ -265,16 +203,9 @@ private:
     tx_cv_.notify_one();
   }
 
-  // Drains the transmit queue, never faster than min_tx_gap_us between frames.
-  //
-  // The slot is measured from the moment the previous transmit STARTED, so the gap is the
-  // interval between frames entering the adapter rather than the time spent in
-  // transmit(). After an idle period next_slot_ is already in the past and the first
-  // frame goes out with no added delay; only back-to-back frames are spaced.
-  //
-  // transmit() runs here while receive() runs on rx_thread_. That concurrency is not new:
-  // transmit() was previously called from the executor thread against the same
-  // SerialTransport, so the two directions have always overlapped.
+  // The slot is measured from when the previous transmit STARTED, so the gap is the
+  // interval between frames entering the adapter. After an idle period the first frame
+  // goes out with no added delay; only back-to-back frames are spaced.
   void tx_loop()
   {
     const auto gap = std::chrono::microseconds(min_tx_gap_us_);
@@ -308,10 +239,8 @@ private:
       const robstride::Result r = port_->transmit(frame);
       next_slot = sent_at + gap;
 
-      // Achieved spacing, so the stats line reports what the wire actually saw rather
-      // than what was requested. sleep_for only guarantees a lower bound, so the mean
-      // runs slightly above min_tx_gap_us; a mean far above it means this thread is being
-      // starved and the real ceiling is lower than configured.
+      // Achieved spacing, not requested: sleep_for only guarantees a lower bound, and a
+      // mean far above min_tx_gap_us means this thread is being starved.
       if (last_tx_at_.time_since_epoch().count() != 0) {
         const auto d = std::chrono::duration_cast<std::chrono::microseconds>(
           sent_at - last_tx_at_).count();
@@ -412,12 +341,9 @@ private:
       RCLCPP_WARN(get_logger(), "  receive errors, last was %s", result_name(last_rx_error_));
       last_reported_rx_failed_ = rx_failed_.load();
     }
-    // Pacing health. tx_depth_peak is the headroom indicator: it should sit at a handful
-    // of frames (the activation burst) and return to near zero. A rising peak, or any
-    // tx_dropped, means the commanded rate exceeds what the adapter can carry - lower
-    // controller_manager's update_rate rather than lowering min_tx_gap_us, because the
-    // gap is a property of the adapter and shortening it brings the silent reply loss
-    // straight back.
+    // A rising tx_depth_peak, or any tx_dropped, means the commanded rate exceeds what the
+    // adapter can carry -- lower controller_manager's update_rate, NOT min_tx_gap_us: the
+    // gap is a property of the adapter and shortening it brings the reply loss back.
     if (tx_gap_n_ > 0) {
       RCLCPP_INFO(get_logger(),
         "  tx pacing: mean gap %.2f ms, min %.2f ms, queue peak %zu, dropped %lu",

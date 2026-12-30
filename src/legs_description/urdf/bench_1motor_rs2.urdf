@@ -129,8 +129,12 @@
 
       <!-- The motor under test. Set this to the id actually plugged in: the driver's
            startup readback fails for an absent id, so on_configure returns ERROR and the
-           component never leaves UNCONFIGURED. -->
-      <param name="can_id">1</param>
+           component never leaves UNCONFIGURED. Confirmed 2026-12-15: the motor on the
+           pendulum rig is id 2, the one the leg bench calls right_hip_yaw. It was 1 as a
+           placeholder, and activate failed on the FIRST transaction (0x7028 unconfirmed,
+           three attempts) without ever reaching the enable step, the readback guard
+           doing its job. -->
+      <param name="can_id">2</param>
 
       <!-- Motor side CAN watchdog, written to parameter 0x7028 on every activate. Per the
            repo's README 20000 ticks is one second, so this is 1 s and the macro default of
@@ -158,16 +162,73 @@
            motor. direction must be exactly 1 or -1; gear_ratio must be positive. -->
       <param name="direction">1</param>
       <param name="gear_ratio">1.0</param>
-      <param name="position_offset">0.0</param>
+      <!-- MEASURED on motor id 2, 2026-12-15, arm hanging free with the component
+           ACTIVE in idle (zero commanded effort, so the shaft is as free as an
+           energised motor gets). Two captures of ~1000 samples each read 2.282796 and
+           2.272050 rad; this is their midpoint. Applied as
+           q_reported = direction * (q_motor / gear_ratio) + position_offset
+           (driver.cpp:536), so the offset is the NEGATIVE of the raw plumb reading.
+
+           PROVISIONAL, and the 0.0107 rad gap between those two captures is why: the
+           arm was nudged between them and re-settled 0.6 deg away. A pendulum at rest
+           is not at plumb, it is anywhere inside the static friction band, so a single
+           rest reading cannot find plumb. The band is at least 0.0107 rad wide, which
+           bounds this number's error at roughly +/-0.005 rad = +/-0.017 Nm of gravity
+           feedforward error, small next to a Coulomb friction expected at 0.1-0.5 Nm,
+           so it is good enough to run with.
+
+           To pin it down: settle the arm from the left and from the right several times
+           and take the midpoint of the extremes. That cancels the band AND hands you the
+           Coulomb torque as mgr*sin(half the spread). -->
+      <param name="position_offset">-2.277423</param>
 
       <!-- Operational limit, enforced by the driver on every command. The driver REJECTS
            an out of range command rather than clamping it, so commanding 2.0 here is an
            error that shows up in the log, not a silent clip to 1.0. Deliberately tighter
            than the RS03's +/-4*pi while kp and kd are unknown; this shaft has legitimately
            been driven to 5 rad before, so raise it when the gains are settled.
-           Velocity and effort command ranges are left at the full CAN range. -->
-      <param name="command_position_min">-1.0</param>
-      <param name="command_position_max">1.0</param>
+           Velocity command range is left at the full CAN range.
+
+           WIDENED 2026-12-14 from +/-1.0 to +/-2.2 rad (126.1 deg) for the pendulum
+           identification rig, which needs holds past 90 deg. 120 deg is the one worth
+           reaching: sin(60) = sin(120) = 0.866, so a 60/90/120 hold triplet should read
+           the SAME gravity torque at 60 and 120, and any asymmetry between those two is a
+           joint zero-offset error rather than a model error. 2.2 leaves 6 deg of headroom
+           above a 120 deg target, which matters because the driver rejects AT the
+           boundary: a limit set exactly on the test angle turns a 0.001 rad overshoot
+           into a dropped arm.
+
+           NOTE THIS BOUND IS INERT IN PURE EFFORT MODE. driver.cpp:266 gates the check on
+           claimed.position, and :286 forces the transmitted position to 0.0 with kp = 0
+           when position is unclaimed. Nothing here constrains where the arm swings during
+           a torque-mode run. That limit has to live in pendulum_node, and it must TAPER
+           torque approaching the band edge rather than cut it: a hard cut at speed just
+           hands the arm's momentum to gravity with no authority left to stop it. -->
+      <param name="command_position_min">-2.2</param>
+      <param name="command_position_max">2.2</param>
+
+      <!-- EFFORT BOUND, added 2026-12-14. Until this line existed the effort range fell
+           back to the RS03 profile default of +/-60 Nm, so any arithmetic slip in a
+           torque-mode node went to the motor unchallenged. On the 3-motor leg an
+           untested speed increase with a raised limit and a disabled tracking guard was
+           enough to damage the rig; this is the same class of mistake made impossible.
+
+           ORDERING INVARIANT, and the reason this is not simply set to the node's value:
+             pendulum_node effort_limit  6.0   <- clamps, binds FIRST
+             this bound                  7.0   <- rejects, must never bind in normal use
+             RS03 profile               60.0
+           The driver REJECTS an out-of-range effort rather than clamping it, and a
+           rejection calls disable_active_commands(): the command stream dies, the motor
+           watchdog expires and the arm drops. So this has to sit strictly ABOVE the
+           node's clamp, never equal to it, or a legal 6.0 Nm command becomes a dropped
+           arm. Lower the NODE's limit to make a run gentler; do not lower this one to
+           meet it.
+
+           7.0 Nm covers the pendulum identification envelope with margin: 3.41 Nm of
+           peak gravity (0.965 kg at 0.36049 m), up to ~2.1 Nm of inertia torque at the
+           planned A*w^2 <= 15 rad/s^2, and ~0.5 Nm of friction. -->
+      <param name="command_effort_min">-7.0</param>
+      <param name="command_effort_max">7.0</param>
 
       <!-- All three command interfaces are required: the driver rejects a partial set,
            even though only position is claimed by a controller at first. -->

@@ -29,3 +29,12 @@ __pycache__/
 *.swp
 *~
 .DS_Store
+
+# --- node CSV logs (regenerated every run; the folder itself is kept) ---
+logs/*
+!logs/.gitkeep
+
+# --- generated debug dumps and stray captures (never committed) ---
+MJMODEL.TXT
+pendulum_log.png
+/test

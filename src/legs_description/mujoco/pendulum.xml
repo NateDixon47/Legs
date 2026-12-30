@@ -1,0 +1,110 @@
+<mujoco model="rs03_pendulum">
+  <!-- Single-motor pendulum test rig for effort-control development.
+       Built 2026-12-14 to take torque-mode work off the assembled leg.
+
+       EVERY NUMBER MARKED "MEASURE" IS A PLACEHOLDER. The entire point of this rig is
+       that its gravity model is trustworthy, so take mass and CoM from a scale and a
+       ruler edge, NOT from CAD - CAD mass properties are exactly what was wrong on the
+       leg (see the femur CoM error, fixed in 5aeb358 only after it cost weeks).
+
+       Geometry: the motor's axis is HORIZONTAL (+x), the arm hangs along -z at q=0, and
+       it swings in the y-z plane. q is measured from straight down, so gravity torque is
+       -m*g*r*sin(q) and q=0 is the plumb-hang zero reference. -->
+
+  <compiler angle="radian" coordinate="local"/>
+  <option timestep="0.0005" gravity="0 0 -9.81" integrator="implicitfast"/>
+
+  <default>
+    <!-- contype/conaffinity 0 = NO COLLISION, on every geom in this rig.
+         This is not cosmetic. motor_body is a radius-0.045 cylinder spanning z = +/-0.045
+         at the origin and arm_bar starts at z = 0, so the arm was permanently in contact
+         with the motor housing. MEASURED COST, found 2026-12-15 by commanding 3.0 Nm
+         open loop: the arm settled at 0.51 rad instead of the asin(3.0/mgr) = 1.074 rad
+         that gravity alone predicts, i.e. the contact was absorbing about 1.3 Nm and
+         behaving like a large, position-dependent friction that does not exist on the
+         real rig. Every sim result taken before this date is suspect, gain tuning
+         included. A pendulum has no intentional contact of any kind, so the safest fix
+         is to disable it globally rather than geom by geom. -->
+    <geom rgba="0.6 0.6 0.65 1" contype="0" conaffinity="0"/>
+  </default>
+
+  <worldbody>
+    <light pos="0 0 1.5" dir="0 0 -1" diffuse="0.8 0.8 0.8"/>
+    <geom name="ground" type="plane" size="2 2 0.1" pos="0 0 -0.8" rgba="0.3 0.3 0.33 1"/>
+
+    <!-- the motor housing, fixed. Visual only, no mass. -->
+    <geom name="motor_body" type="cylinder" fromto="-0.04 0 0  0.04 0 0" size="0.045"
+          mass="0" rgba="0.25 0.25 0.3 1"/>
+
+    <body name="arm" pos="0 0 0">
+      <!-- MEASURE: armature is the motor's rotor inertia reflected to the output. It
+           adds to the pendulum's own inertia and is NOT optional - on a geared motor it
+           can rival the load. Identify it from the free-swing period: measured
+           I_total = m*g*r*(T/2pi)^2, then armature = I_total - I_geometry. For the
+           MEASURED values below the prediction is T = 1.2786 s at SMALL amplitude.
+
+           DO NOT time one big swing and divide. The period is amplitude dependent -
+           +0.43% at 15 deg, +1.74% at 30, +4.00% at 45, +7.32% at 60 - and because
+           I goes as T^2, releasing from 60 deg and using the small-angle formula
+           inflates I by 15%. The armature being hunted is around 5%, so that error is
+           three times the signal: it would measure the arm and call it the motor.
+           Fit period per cycle against that cycle's amplitude, extrapolate to zero. -->
+      <joint name="arm_joint" type="hinge" axis="1 0 0" pos="0 0 0"
+             armature="0.0"
+             damping="0.20"
+             frictionloss="0.35"
+             limited="false"/>
+      <!-- damping      = VISCOUS friction, Nm per rad/s.    MEASURE (leg: 0.15-0.27)
+           frictionloss = COULOMB friction, Nm, speed-independent. MEASURE.
+             The no-motor slip test gives the STATIC value directly: raise the arm from
+             plumb until it slips, then friction = m*g*r*sin(theta_slip). Static runs
+             1.85-2.7x the sliding value, so expect the sliding number used here to be
+             lower than what the slip test reads. Mixing the two caused two false
+             diagnoses on the leg. -->
+
+      <!-- The printed arm, MEASURED 2026-12-14: 339 g, axis to payload centre 437.3 mm.
+           Modelled as a UNIFORM box, which is an assumption, not a measurement: a real
+           printed arm carries a hub at the axis and is front-light, so its true inertia
+           about the hinge is probably LOWER than the 0.02163 this box gives. That is up
+           to 5% of I_total, i.e. the same size as the actuator inertia being hunted.
+           Replace with the Onshape mass-properties value about the mounting axis before
+           trusting any identified armature - the free swing returns I_arm + I_actuator
+           as a single lump and nothing in the payload sweep can split them, so I_arm
+           has to come from outside the experiment. -->
+      <geom name="arm_bar" type="box" pos="0 0 -0.218650" size="0.0075 0.015 0.218650"
+            mass="0.339" rgba="0.35 0.55 0.75 1"/>
+
+      <!-- The payload, MEASURED 2026-12-14: 626 g with its CENTRE at 437.3 mm (not its
+           mounting face - that distinction is worth 4.6% of I_total per 10 mm, since the
+           payload alone is 84.7% of the total inertia).
+           Two weights of ~313 g each, so the rig has three payload configurations:
+             bare arm      I_known 0.02163   mgr 0.727 Nm
+             one weight    I_known 0.08147   mgr 2.070 Nm
+             both weights  I_known 0.14159   mgr 3.413 Nm
+           A 6.5x span in inertia, which is the lever for the intercept fit. The ends
+           specialise: the bare arm measures FRICTION best (low mgr gives a large, easily
+           read rest angle) and both weights measure INERTIA best (friction is the
+           smallest fraction of the total there). -->
+      <geom name="tip_mass" type="cylinder" fromto="-0.012 0 -0.4373  0.012 0 -0.4373"
+            size="0.028" mass="0.626" rgba="0.8 0.45 0.2 1"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <!-- Direct torque in Nm. ctrlrange is the SIM's stand-in for the node clamp; the
+         real limits live in the pendulum's URDF (command_effort_min/max) and in
+         pendulum_node's effort_limit. bench_1motor_rs2.urdf carried NO command_effort
+         bound at all until 2026-12-14, i.e. the +/-60 Nm profile default; it is now
+         bounded to +/-7.0 there, deliberately ABOVE pendulum_node's 6.0 clamp because
+         the driver REJECTS an out-of-range effort (dropping the arm) rather than
+         clipping it. -->
+    <motor name="arm_torque" joint="arm_joint" gear="1" ctrllimited="true"
+           ctrlrange="-8.0 8.0"/>
+  </actuator>
+
+  <sensor>
+    <jointpos joint="arm_joint"/>
+    <jointvel joint="arm_joint"/>
+    <jointactuatorfrc joint="arm_joint"/>
+  </sensor>
+</mujoco>

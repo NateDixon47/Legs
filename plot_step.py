@@ -32,8 +32,8 @@ import os
 import pandas as pd
 import matplotlib.pyplot as plt
 
-traj_path = sys.argv[1] if len(sys.argv) > 1 else "/home/nate/legs_ws/traj_log.csv"
-cp_path = sys.argv[2] if len(sys.argv) > 2 else "/home/nate/legs_ws/cp_log.csv"
+traj_path = sys.argv[1] if len(sys.argv) > 1 else "/home/nate/legs_ws/logs/traj_log.csv"
+cp_path = sys.argv[2] if len(sys.argv) > 2 else "/home/nate/legs_ws/logs/cp_log.csv"
 
 if not os.path.exists(traj_path):
     sys.exit(f"missing {traj_path} -- run the sim first (traj_node writes it)")

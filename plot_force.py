@@ -19,7 +19,7 @@ import sys
 import pandas as pd
 import matplotlib.pyplot as plt
 
-path = sys.argv[1] if len(sys.argv) > 1 else "/home/nate/legs_ws/force_log.csv"
+path = sys.argv[1] if len(sys.argv) > 1 else "/home/nate/legs_ws/logs/force_log.csv"
 mu = float(sys.argv[2]) if len(sys.argv) > 2 else 0.8
 
 # Robust read: tolerate a header that ran into the first data row (missing \n).

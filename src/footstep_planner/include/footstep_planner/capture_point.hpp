@@ -25,12 +25,9 @@ class CapturePoint {
             return xi - (xi_dot/w_) + K_.cwiseProduct(xi-xi_des);
         }
 
-        // Adaptive sine swing-height profile (port of the reference sin_adapt).
-        //   t   : time since liftoff        T  : swing duration
-        //   hs  : target apex clearance     h0 : liftoff height rel. to the landing point
-        // Rises from h0 to the apex at tau=0.5, then descends to 0 (touchdown) at tau=1.
-        // h_m = max(1.1*h0, hs) guarantees real lift even on a big step down; with the
-        // default h0=0 (flat ground) this reduces to a symmetric sine arc of height hs.
+        // Adaptive sine swing-height profile. Rises from h0 to the apex at tau=0.5, then
+        // descends to 0 at touchdown. h_m = max(1.1*h0, hs) guarantees real lift even on
+        // a big step down; with h0=0 this is a symmetric sine arc of height hs.
         Eigen::Vector2d swing_height(double t, double T, double hs, double h0 = 0.0) {
             double tau = std::clamp(t / T, 0.0, 1.0);
             double h_m = std::max(1.1 * h0, hs);

@@ -1,0 +1,96 @@
+<?xml version="1.0"?>
+<robot name="rs03_pendulum" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!-- Simulated single-motor pendulum test rig. Sim only; nothing here touches hardware.
+       The physical rig this mirrors is a printed arm on one RS03, built to take torque-mode
+       development off the assembled leg.
+
+       Joint and actuator names must match mujoco/pendulum.xml: the MuJoCo plugin binds by
+       joint name, and arm_joint carries a <motor> actuator there. -->
+
+  <xacro:arg name="headless" default="false"/>
+  <xacro:arg name="mjcf" default="pendulum.xml"/>
+  <!-- effort is the point of this rig. position is kept only so the same launch can run a
+       sanity check against the plugin's own PID, the way the leg bench does. -->
+  <xacro:arg name="control_mode" default="effort"/>
+  <!-- sim_speed_factor: 1.0 runs at real time, -1.0 hands pacing to the viewer's play/pause
+       UI. HEADLESS MUST NOT USE -1.0: with no UI there is nothing to press play, the
+       physics thread never advances, /clock never ticks, and because the controllers run
+       on sim time the controller switch times out after 5 s and the spawner dies. The
+       launch file sets this to 1.0 whenever headless:=true for exactly that reason. -->
+  <xacro:arg name="sim_speed" default="-1.0"/>
+  <xacro:property name="cmd_if" value="$(arg control_mode)"/>
+
+  <material name="steel"><color rgba="0.6 0.6 0.65 1.0"/></material>
+  <material name="arm_blue"><color rgba="0.35 0.55 0.75 1.0"/></material>
+  <material name="mass_orange"><color rgba="0.8 0.45 0.2 1.0"/></material>
+
+  <!-- base_link is the motor housing, fixed to the world. -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 1.5707963 0"/>
+      <geometry><cylinder radius="0.045" length="0.08"/></geometry>
+      <material name="steel"/>
+    </visual>
+  </link>
+
+  <!-- The arm. q = 0 is hanging straight down, which is also the plumb-hang zero
+       reference on the real rig. Gravity torque is -m*g*r*sin(q).
+       MEASURE mass and CoM on the printed part; these mirror pendulum.xml's
+       placeholders and are wrong until you weigh it. -->
+  <link name="arm_link">
+    <visual>
+      <origin xyz="0 0 -0.240" rpy="0 0 0"/>
+      <geometry><box size="0.015 0.030 0.480"/></geometry>
+      <material name="arm_blue"/>
+    </visual>
+    <visual>
+      <origin xyz="0 0 -0.480" rpy="0 1.5707963 0"/>
+      <geometry><cylinder radius="0.028" length="0.024"/></geometry>
+      <material name="mass_orange"/>
+    </visual>
+    <inertial>
+      <origin xyz="0 0 -0.432" rpy="0 0 0"/>
+      <mass value="0.750"/>
+      <inertia ixx="0.0100" ixy="0" ixz="0" iyy="0.0100" iyz="0" izz="0.0003"/>
+    </inertial>
+  </link>
+
+  <joint name="arm_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="arm_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <!-- effort here is the RS03's own 60 Nm. The REAL bound that protects the rig is
+         command_effort_min/max in the hardware URDF plus the node's effort_limit;
+         see the comment in bench_3motor_rs2.urdf. -->
+    <limit effort="60.0" velocity="20.0"/>
+  </joint>
+
+  <ros2_control name="MujocoSystem" type="system">
+    <hardware>
+      <plugin>mujoco_ros2_control/MujocoSystemInterface</plugin>
+      <param name="mujoco_model">$(find legs_description)/mujoco/$(arg mjcf)</param>
+      <param name="headless">$(arg headless)</param>
+      <param name="sim_speed_factor">$(arg sim_speed)</param>
+      <param name="pids_config_file">$(find legs_description)/config/pendulum_pids.yaml</param>
+      <!-- SIM-REALISM KNOBS ARE NOT HERE, and cannot be: this plugin reads only
+           headless, lidar_publish_rate, mujoco_model, pids_config_file and
+           sim_speed_factor as hardware params, plus mujoco_sensor_name / mujoco_type
+           per joint. Any other <param> is silently ignored, which is worse than absent.
+             transport delay, encoder quantization, velocity noise
+               -> pendulum_node parameters (sim_delay_ms, enc_lsb, vel_noise), set by
+                  pendulum_sim.launch.py. Host-side, exactly where they sit on hardware.
+             control rate
+               -> update_rate in config/pendulum_controllers.yaml, and the node's `rate`
+             friction (Coulomb + viscous), rotor inertia, mass, CoM
+               -> mujoco/pendulum.xml. That is MuJoCo's physics, not ros2_control's. -->
+    </hardware>
+    <joint name="arm_joint">
+      <command_interface name="${cmd_if}"/>
+      <!-- starts hanging plumb, at rest -->
+      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="velocity"/>
+      <state_interface name="effort"/>
+    </joint>
+  </ros2_control>
+</robot>

@@ -27,8 +27,7 @@ using namespace std::chrono_literals;
 // Footstep planner: from the current state, computes the capture point and the next
 // footstep location (planar xy, relative to the stance foot).
 //
-// Deliberately owns no gait state. Swing trajectory generation and the stance switch
-// live in the trajectory node; this node is a per-tick function of the robot state.
+// Deliberately owns no gait state -- that lives in the trajectory node.
 class CP_Node : public rclcpp::Node{
     public:
         CP_Node() : Node("cp_node") {
@@ -50,7 +49,7 @@ class CP_Node : public rclcpp::Node{
                     });
 
 
-            cp_log_.open("cp_log.csv");
+            cp_log_.open("logs/cp_log.csv");
             cp_log_ << "time,xi_x,xi_y,step_x,step_y\n";
         }
 

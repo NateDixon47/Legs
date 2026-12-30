@@ -3,31 +3,6 @@
 #include <iostream>
 #include "utilities/transforms.hpp"
 
-
-// Eigen::Matrix3d Rx(float roll){
-//     Eigen::Matrix3d R;
-//     R << 1, 0, 0,
-//         0, std::cos(roll), -std::sin(roll),
-//         0, std::sin(roll), std::cos(roll);
-//     return R;
-// }
-
-// Eigen::Matrix3d Ry(float pitch){
-//     Eigen::Matrix3d R;
-//     R << std::cos(pitch), 0, std::sin(pitch),
-//          0, 1, 0,
-//          -std::sin(pitch), 0, std::cos(pitch);
-//     return R;
-// }
-
-// Eigen::Matrix3d Rz(float yaw){
-//     Eigen::Matrix3d R;
-//     R << std::cos(yaw), -std::sin(yaw), 0,
-//          std::sin(yaw), std::cos(yaw), 0,
-//          0, 0, 1;
-//     return R;
-// }
-
 // form_TF_fixed now lives in src/transforms.cpp (declared in utilities/transforms.hpp)
 
 Eigen::Isometry3d form_TF_rotation(double q, int axis){

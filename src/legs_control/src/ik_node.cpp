@@ -31,10 +31,6 @@ class IK_Node : public rclcpp::Node{
             Eigen::Vector3d p_right(msg.data[3], msg.data[4], msg.data[5]);
 
             auto cmd = robot_.generate_command(p_left, p_right);
-            // if (!cmd) {
-            //     RCLCPP_WARN(this->get_logger(), "IK: No solution for one or both foot targets");
-            //     return;
-            // }
 
             std_msgs::msg::Float64MultiArray output;
             

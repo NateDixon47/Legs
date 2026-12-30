@@ -38,8 +38,8 @@ class Torque_Node : public rclcpp::Node{
             q_des_ << 0.125, 0.6, 1.15, 0.0, -0.7, 1.3;
             q_des_prev_ << 0.0, 0.6, 1.15, 0.0, -0.6, 1.15;
 
-            log_file_.open("torque_log.csv");
-            q_log_file_.open("q_log.csv");
+            log_file_.open("logs/torque_log.csv");
+            q_log_file_.open("logs/q_log.csv");
 
             //header
             log_file_ << "time," << "left_hip_yaw," << "left_hip_pitch," << "left_knee,"

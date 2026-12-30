@@ -7,24 +7,15 @@ namespace estimation {
 
 // Attitude estimator: a complementary filter over an IMU's gyro and accelerometer.
 //
-// The gyro is integrated to advance the attitude, and the accelerometer supplies an
-// absolute gravity direction that corrects the integration's drift. The two have
-// opposite failure modes -- the gyro is accurate over short intervals and drifts
-// without bound, the accelerometer never drifts but reports the robot's own
-// acceleration as though it were gravity -- so each covers the other's weakness.
+// The gyro is integrated to advance the attitude; the accelerometer supplies an absolute
+// gravity direction that corrects the drift. A gyro bias is estimated alongside, since a
+// constant offset is what makes pure integration unusable (0.01 rad/s is 36 deg/minute).
 //
-// A gyro bias is estimated alongside the attitude, because a constant offset is what
-// makes pure integration unusable: 0.01 rad/s is 36 degrees of error per minute.
-// A persistent disagreement with the accelerometer is the evidence of that offset.
+// YAW IS NOT OBSERVABLE from this sensor set: the correction is a cross product of two
+// gravity directions, so it has no component about the vertical. Yaw drifts without bound
+// by construction. Callers must depend on roll and pitch only.
 //
-// YAW IS NOT OBSERVABLE from this sensor set. The correction is a cross product of two
-// gravity directions, so it has no component about the vertical and mathematically
-// cannot correct rotation about gravity. Yaw drifts without bound by construction, not
-// by defect. Callers must depend on roll and pitch only -- which is why the WBC's tilt
-// task is built from g_b = R' * ez rather than from a full rotation error.
-//
-// Holds no clock and no ROS types: dt is supplied by the caller, so the filter can be
-// replayed over logged IMU samples at the dt the data was actually recorded with.
+// Holds no clock and no ROS types, so it can be replayed over logged IMU samples.
 class StateEstimator {
     public:
         // Kp pulls the attitude toward the accelerometer, Ki learns the gyro bias; both
@@ -34,12 +25,8 @@ class StateEstimator {
         StateEstimator(double Kp, double Ki, double accel_gate);
 
         // Sets the attitude to the rotation taking ez to the measured gravity direction,
-        // with yaw zero, and marks the filter initialized. Starting from identity instead
-        // leaves the filter converging from an arbitrary attitude, and that transient is
-        // easily mistaken for a tuning problem.
-        //
-        // Returns false and leaves the filter uninitialized if accel has no usable
-        // direction, which is the only way the normalisation can fail.
+        // with yaw zero. Starting from identity leaves a convergence transient that is
+        // easily mistaken for a tuning problem. False if accel has no usable direction.
         bool initialize(const Eigen::Vector3d &accel);
 
         // One filter step. Does nothing unless initialize() has succeeded, and nothing

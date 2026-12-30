@@ -1,0 +1,34 @@
+# Controllers for the simulated pendulum rig (pendulum_sim.launch.py).
+#
+# update_rate 200 MATCHES THE REAL RIG, deliberately -- it was 500 (copied from the leg
+# bench sim) until 2026-12-14. A faster sim loop is not "better": the control period is
+# part of the delay budget that bounds kd, so running the sim faster than the hardware
+# silently raises kd_crit and blesses gains that limit-cycle in reality.
+#
+# The remaining ~20 ms of the measured 25.3 ms budget (3.7 bridge + ~11.6 motor-internal)
+# is injected by pendulum_node's sim_delay_ms, which pendulum_sim.launch.py sets.
+controller_manager:
+  ros__parameters:
+    update_rate: 200
+    use_sim_time: true
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    effort_controller:
+      type: forward_command_controller/ForwardCommandController
+
+    position_controller:
+      type: forward_command_controller/ForwardCommandController
+
+effort_controller:
+  ros__parameters:
+    joints:
+      - arm_joint
+    interface_name: effort
+
+position_controller:
+  ros__parameters:
+    joints:
+      - arm_joint
+    interface_name: position

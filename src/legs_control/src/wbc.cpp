@@ -3,7 +3,11 @@
 
 namespace control {
 
-WholeBodyController::WholeBodyController(int nv, double reg) : nv_(nv), n_act_(nv - 6), n_vars_(nv + 3), n_cons_(9), reg_(reg) {
+// n_cons_ = 9 + n_act_: 6 unactuated base dynamics rows, 3 contact acceleration rows,
+// then one torque-limit inequality row per actuated joint from setTorqueLimit().
+// n_act_ is safe to read here because the header declares it BEFORE n_cons_, and
+// members initialise in declaration order -- do not reorder those two.
+WholeBodyController::WholeBodyController(int nv, double reg) : nv_(nv), n_act_(nv - 6), n_vars_(nv + 3), n_cons_(9 + n_act_), reg_(reg) {
     P_ = reg_ * Eigen::MatrixXd::Identity(n_vars_, n_vars_);
     q_ = Eigen::VectorXd::Zero(n_vars_);
     A_ = Eigen::MatrixXd::Zero(n_cons_, n_vars_);
@@ -61,6 +65,23 @@ void WholeBodyController::setStanceContact(const Eigen::MatrixXd& Jc, const Eige
     u_.tail(3) = -Jc_dot*v;
 }
 
+void WholeBodyController::setTorqueLimit(const Eigen::MatrixXd& M, const Eigen::VectorXd& h, const Eigen::MatrixXd& Jc, double tau_max) {
+    M_ = M;
+    Jc_ = Jc;
+    h_ = h;
+    // Same limit on all six joints. ::Constant because Eigen::VectorXd(x) with one
+    // argument is the SIZE constructor, not a fill -- see addMinimizeTorqueTask.
+    Eigen::VectorXd tau_max_vector = Eigen::VectorXd::Constant(n_act_, tau_max);
+
+    A_.block(9, 0, n_act_, nv_) = M.bottomRows(n_act_);
+    A_.block(9, nv_, n_act_, 3) = -Jc.rightCols(n_act_).transpose();
+    // tail(n_act_), NOT tail(6): tail() counts from the end of a 9 + n_act_ long vector,
+    // so the literal only looked right while n_cons_ was 9. There it overwrote three base
+    // dynamics rows and all three contact rows, and the QP let the stance foot accelerate.
+    l_.tail(n_act_) = -tau_max_vector - h_.tail(n_act_);
+    u_.tail(n_act_) = tau_max_vector - h_.tail(n_act_);
+}
+
 void WholeBodyController::addSwingTask(const Eigen::MatrixXd& Js, const Eigen::MatrixXd& Js_dot, const Eigen::VectorXd& v, const Eigen::Vector3d& a_des, double weight) {
     const Eigen::Vector3d b = a_des - Js_dot * v;
     Eigen::Matrix3d W = Eigen::Matrix3d::Identity() * weight;
@@ -79,6 +100,24 @@ void WholeBodyController::addStanceTask(const Eigen::MatrixXd& Jb, const Eigen::
 
     P_.topLeftCorner(nv_, nv_) += Jb.transpose() * W * Jb;
     q_.head(nv_) += -Jb.transpose() * W * b;
+}
+
+void WholeBodyController::addMinimizeTorqueTask(const Eigen::MatrixXd& M, const Eigen::VectorXd& h, const Eigen::MatrixXd& Jc, double weight) {
+    M_ = M;
+    Jc_ = Jc;
+    h_ = h;
+
+    // Eigen::VectorXd(x) with ONE argument is the SIZE constructor, not a fill. W has to
+    // be n_act_ x n_act_ to sit between A_torque' and A_torque.
+    Eigen::VectorXd weight_vec = Eigen::VectorXd::Constant(n_act_, weight);
+    Eigen::MatrixXd W = weight_vec.asDiagonal();
+
+    Eigen::MatrixXd A_torque = Eigen::MatrixXd::Zero(n_act_, n_vars_);
+    A_torque.block(0, 0, 6, nv_) = M.bottomRows(n_act_);
+    A_torque.block(0, nv_, n_act_, 3) = -Jc.rightCols(n_act_).transpose();
+    
+    P_.topLeftCorner(n_vars_, n_vars_) += A_torque.transpose() * W * A_torque;
+    q_ += A_torque.transpose() * W * h_.tail(n_act_);
 }
 
 

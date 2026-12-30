@@ -27,13 +27,9 @@ using namespace std::chrono_literals;
 
 // Swing trajectory generator + gait state machine.
 //
-// Owns the gait state (which foot is stance, time within the step, when to switch)
-// and turns the footstep planner's stance-relative foothold into a world-frame swing
-// reference for the controller.
-//
-// Behaviour deliberately matches the original single-node implementation: xy tracks
-// the live foothold directly, only z follows a trajectory. The trajectory shape is
-// the next thing to change, once this reproduces the old behaviour.
+// Owns the gait state (which foot is stance, time within the step, when to switch) and
+// turns the footstep planner's stance-relative foothold into a world-frame swing
+// reference. xy tracks the live foothold directly; only z follows a trajectory.
 class Traj_Node : public rclcpp::Node{
     public:
         Traj_Node() : Node("traj_node") {
@@ -54,7 +50,7 @@ class Traj_Node : public rclcpp::Node{
             // Runs at the controller's rate so the reference isn't a 25 ms staircase.
             timer_ = this->create_wall_timer(2ms, std::bind(&Traj_Node::cubic_traj, this));
 
-            traj_log_.open("traj_log.csv");
+            traj_log_.open("logs/traj_log.csv");
             traj_log_ << "time,stance,t_swing,tau,contact_l,contact_r,has_lifted,"
                       << "step_x,step_y,des_x,des_y,des_z,vx_des,vy_des,vz_des,"
                       << "act_x,act_y,act_z,switched\n";
@@ -189,11 +185,9 @@ class Traj_Node : public rclcpp::Node{
             p_end.y() += side * b_lat;
             p_end.z() = ground_z_;
 
-            // Solve from where the reference IS, over the time REMAINING. Solving from
-            // the measured foot instead would fold tracking error into the reference, so
-            // a lagging foot would look like good tracking while arriving late. Using the
-            // full T_ instead of the remainder would re-plan a fresh full-length move
-            // every tick and never converge.
+            // From where the reference IS, over the time REMAINING. Solving from the
+            // measured foot folds tracking error into the reference; using the full T_
+            // re-plans a fresh full-length move every tick and never converges.
             const double t_rem = std::max(T_ - t_swing_, min_horizon_);
             const Eigen::Vector3d v_end = Eigen::Vector3d::Zero();   // no sliding at touchdown
 
@@ -223,11 +217,9 @@ class Traj_Node : public rclcpp::Node{
                 v_ref_.z() = apex_ * (M_PI / T_) * std::cos(M_PI * tau);
                 a_ref_.z() = -apex_ * (M_PI / T_) * (M_PI / T_) * std::sin(M_PI * tau);
             } else {
-                // The arc has finished but the foot has not touched down -- steps run
-                // longer than T_. Holding position here leaves only the position spring
-                // to close the last few mm (Kp_z * 5 mm ~ 0.9 N), which measured 24-134 ms
-                // of hover. Walk the reference down instead, so the spring and the
-                // feedforward push the same way.
+                // The arc finished but the foot has not touched down -- steps run longer
+                // than T_. Holding position measured 24-134 ms of hover, so walk the
+                // reference down instead and let the spring and feedforward agree.
                 const double z_floor = ground_z_ - seek_max_depth_;
                 const double z_next  = std::max(p_ref_.z() - v_seek_ * dt_, z_floor);
                 // Velocity is the exact derivative of the position being commanded, so it
@@ -237,8 +229,6 @@ class Traj_Node : public rclcpp::Node{
             }
 
             // --- publish (left = [0:3], right = [3:6], world frame) -----------------
-            // const Eigen::Vector3d left  = (stance_ == legs::Side::Left) ? p_stance_w : p_ref_;
-            // const Eigen::Vector3d right = (stance_ == legs::Side::Left) ? p_ref_ : p_stance_w;
 
             std_msgs::msg::Float64MultiArray foot_msg;
             foot_msg.data = {p_ref_.x(), p_ref_.y(), p_ref_.z(), 
@@ -313,7 +303,8 @@ class Traj_Node : public rclcpp::Node{
         double seek_max_depth_ = 0.03;   // m, floor on how far below ground it may walk
 
         // NOTE: Values >0 fix the leg collision issue, but larger values cause the controller to become unstable
-        double leg_offset_ = 0.0;  // 0.05 is a good value here
+        // higher values cause greater angular drift
+        double leg_offset_ = 0.075;  // 0.075 is a good value here
 
         // Swing reference state, advanced one control step per tick. Seeded at liftoff.
         Eigen::Vector3d p_ref_ = Eigen::Vector3d::Zero();

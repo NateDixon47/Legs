@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 740" width="1400" height="740" font-family="DejaVu Sans, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#20304d"/>
+    </marker>
+    <marker id="ahs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 10 0 L 0 5 L 10 10 z" fill="#20304d"/>
+    </marker>
+  </defs>
+
+  <rect width="1400" height="740" fill="#ffffff"/>
+
+  <!-- ============ title ============ -->
+  <rect x="20" y="16" width="1360" height="58" rx="9" fill="#1b2a4a"/>
+  <text x="44" y="54" font-size="26" font-weight="bold" fill="#ffffff">Legs: Model-Based Bipedal Locomotion — System Architecture</text>
+
+  <!-- ============ layer bands ============ -->
+  <rect x="28" y="88"  width="1344" height="78"  rx="10" fill="#dce9f7"/>
+  <rect x="28" y="176" width="1344" height="124" rx="10" fill="#ddf0dd"/>
+  <rect x="28" y="310" width="1344" height="158" rx="10" fill="#dce9f7"/>
+  <rect x="28" y="478" width="1344" height="140" rx="10" fill="#e8ddf2"/>
+  <rect x="28" y="628" width="1344" height="88"  rx="10" fill="#fdf0d5"/>
+
+  <text x="48" y="120" font-size="18" font-weight="bold" fill="#1b2a4a">Task Input</text>
+  <text x="48" y="141" font-size="12.5" fill="#44546b">(Command)</text>
+  <text x="48" y="228" font-size="18" font-weight="bold" fill="#1b2a4a">Planning</text>
+  <text x="48" y="249" font-size="12.5" fill="#44546b">(Locomotion)</text>
+  <text x="48" y="380" font-size="18" font-weight="bold" fill="#1b2a4a">Control</text>
+  <text x="48" y="401" font-size="12.5" fill="#44546b">(Whole-Body)</text>
+  <text x="48" y="540" font-size="18" font-weight="bold" fill="#1b2a4a">Execution</text>
+  <text x="48" y="561" font-size="12.5" fill="#44546b">(Plant)</text>
+  <text x="48" y="666" font-size="18" font-weight="bold" fill="#1b2a4a">Feedback</text>
+  <text x="48" y="687" font-size="12.5" fill="#44546b">(State)</text>
+
+  <!-- ============ task input ============ -->
+  <rect x="400" y="102" width="300" height="52" rx="8" fill="#bcd9f2" stroke="#2f6fad" stroke-width="2"/>
+  <text x="550" y="135" font-size="17" font-weight="bold" fill="#0e3360" text-anchor="middle">Velocity Command</text>
+
+  <!-- ============ planning ============ -->
+  <rect x="400" y="208" width="300" height="66" rx="8" fill="#c3e6c3" stroke="#3d8c40" stroke-width="2"/>
+  <text x="550" y="236" font-size="17" font-weight="bold" fill="#1d3f20" text-anchor="middle">Footstep Planner</text>
+  <text x="550" y="257" font-size="12" fill="#2f5c32" text-anchor="middle">capture point</text>
+
+  <rect x="800" y="208" width="300" height="66" rx="8" fill="#c3e6c3" stroke="#3d8c40" stroke-width="2"/>
+  <text x="950" y="236" font-size="17" font-weight="bold" fill="#1d3f20" text-anchor="middle">Swing-Foot Trajectory</text>
+  <text x="950" y="257" font-size="12" fill="#2f5c32" text-anchor="middle">task space</text>
+
+  <!-- ============ control ============ -->
+  <rect x="300" y="322" width="1010" height="136" rx="10" fill="#a8cdeb" stroke="#1f5fa0" stroke-width="2.5"/>
+  <text x="805" y="352" font-size="22" font-weight="bold" fill="#0e3360" text-anchor="middle">Whole-Body Controller (QP)</text>
+  <text x="805" y="372" font-size="13" fill="#164b80" text-anchor="middle">OSQP  ·  500 Hz</text>
+
+  <rect x="316" y="384" width="154" height="62" rx="6" fill="#e8f2fb" stroke="#6fa3cf" stroke-width="1.5"/>
+  <text x="393" y="410" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Floating-Base</text>
+  <text x="393" y="428" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Dynamics</text>
+
+  <rect x="480" y="384" width="154" height="62" rx="6" fill="#e8f2fb" stroke="#6fa3cf" stroke-width="1.5"/>
+  <text x="557" y="410" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Task Tracking</text>
+  <text x="557" y="428" font-size="12" fill="#4a6b89" text-anchor="middle">swing  ·  posture</text>
+
+  <rect x="644" y="384" width="154" height="62" rx="6" fill="#e8f2fb" stroke="#6fa3cf" stroke-width="1.5"/>
+  <text x="721" y="410" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Contact</text>
+  <text x="721" y="428" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Constraint</text>
+
+  <rect x="808" y="384" width="154" height="62" rx="6" fill="#e8f2fb" stroke="#6fa3cf" stroke-width="1.5"/>
+  <text x="885" y="410" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Friction</text>
+  <text x="885" y="428" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Cones</text>
+
+  <rect x="972" y="384" width="154" height="62" rx="6" fill="#e8f2fb" stroke="#6fa3cf" stroke-width="1.5"/>
+  <text x="1049" y="419" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Torque Limits</text>
+
+  <rect x="1136" y="384" width="154" height="62" rx="6" fill="#e8f2fb" stroke="#6fa3cf" stroke-width="1.5"/>
+  <text x="1213" y="410" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Minimize</text>
+  <text x="1213" y="428" font-size="13" font-weight="bold" fill="#123d66" text-anchor="middle">Torque</text>
+
+  <!-- ============ execution ============ -->
+  <rect x="260" y="492" width="220" height="100" rx="8" fill="#dcc8ee" stroke="#7b4fa8" stroke-width="2"/>
+  <text x="370" y="534" font-size="17" font-weight="bold" fill="#3b1d55" text-anchor="middle">ros2_control</text>
+  <text x="370" y="556" font-size="12" fill="#5b3b78" text-anchor="middle">one interface,</text>
+  <text x="370" y="573" font-size="12" fill="#5b3b78" text-anchor="middle">two plants</text>
+
+  <rect x="560" y="490" width="300" height="50" rx="8" fill="#dcc8ee" stroke="#7b4fa8" stroke-width="2"/>
+  <text x="710" y="521" font-size="16" font-weight="bold" fill="#3b1d55" text-anchor="middle">MuJoCo Simulation</text>
+
+  <rect x="560" y="556" width="300" height="50" rx="8" fill="#dcc8ee" stroke="#7b4fa8" stroke-width="2"/>
+  <text x="710" y="587" font-size="16" font-weight="bold" fill="#3b1d55" text-anchor="middle">CAN Bridge</text>
+
+  <rect x="920" y="556" width="280" height="50" rx="8" fill="#dcc8ee" stroke="#7b4fa8" stroke-width="2"/>
+  <text x="1060" y="587" font-size="16" font-weight="bold" fill="#3b1d55" text-anchor="middle">RobStride RS03 × 6</text>
+
+  <text x="880" y="521" font-size="13" font-style="italic" fill="#6b5b7d">simulation</text>
+  <text x="1218" y="587" font-size="13" font-style="italic" fill="#6b5b7d">hardware</text>
+
+  <!-- ============ feedback ============ -->
+  <rect x="340" y="640" width="400" height="60" rx="8" fill="#fbe2a8" stroke="#d19a28" stroke-width="2"/>
+  <text x="540" y="665" font-size="17" font-weight="bold" fill="#5c4208" text-anchor="middle">Robot State</text>
+  <text x="540" y="686" font-size="12" fill="#7a5a12" text-anchor="middle">joint positions, velocities, base pose</text>
+
+  <rect x="800" y="640" width="380" height="60" rx="8" fill="#fbe2a8" stroke="#d19a28" stroke-width="2"/>
+  <text x="990" y="665" font-size="17" font-weight="bold" fill="#5c4208" text-anchor="middle">State Estimator</text>
+  <text x="990" y="686" font-size="12" fill="#7a5a12" text-anchor="middle">IMU  +  joint encoders</text>
+
+  <!-- ============ forward path ============ -->
+  <path d="M 550 154 L 550 204" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <path d="M 700 228 L 796 228" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <path d="M 950 274 L 950 318" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <path d="M 370 458 L 370 488" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <text x="388" y="480" font-size="17" font-weight="bold" fill="#1b2a4a">τ</text>
+  <text x="404" y="480" font-size="14" fill="#2f4660">joint torques</text>
+  <path d="M 482 515 L 556 515" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)" marker-start="url(#ahs)"/>
+  <path d="M 482 581 L 556 581" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <path d="M 860 581 L 916 581" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <path d="M 1060 606 L 1060 636" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <path d="M 798 670 L 744 670" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+
+  <!-- ============ state feedback bus: all three consumers ============ -->
+  <path d="M 340 670 L 200 670 L 200 242" fill="none" stroke="#20304d" stroke-width="2.4"/>
+  <path d="M 200 380 L 296 380" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <path d="M 200 242 L 396 242" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <path d="M 200 288 L 770 288 L 770 256 L 796 256" fill="none" stroke="#20304d" stroke-width="2.4" marker-end="url(#ah)"/>
+  <circle cx="200" cy="380" r="4.5" fill="#20304d"/>
+  <circle cx="200" cy="288" r="4.5" fill="#20304d"/>
+  <text x="176" y="470" font-size="13" font-style="italic" fill="#2f4660" text-anchor="middle" transform="rotate(-90 176 470)">state feedback</text>
+</svg>

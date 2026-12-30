@@ -21,11 +21,10 @@ struct MjDataDeleter {
     void operator()(mjData* d) const { mj_deleteData(d); }
 };
 
-// Wraps MuJoCo as a dynamics query engine for the bipedal robot. Owns its own
-// model+data (separate from the simulator): you set a state, then read the mass
-// matrix, bias/gravity forces, CoM, and foot poses/Jacobians at that state.
-//
-// All getters are valid only after a setState() call (which runs mj_forward).
+// Wraps MuJoCo as a dynamics query engine for the bipedal robot. Owns its own model+data,
+// separate from the simulator: set a state, then read the mass matrix, bias/gravity
+// forces, CoM, and foot poses/Jacobians at that state. All getters are valid only after
+// a setState() call, which runs mj_forward.
 class RobotModel {
  public:
     explicit RobotModel(const std::string& mjcf_path);
@@ -69,16 +68,12 @@ class RobotModel {
 
     Eigen::MatrixXd footJacobianFull(legs::Side side) const;
 
-    // True when this foot is touching something (in practice, the floor).
+    // True when this foot is touching something. Reads the contacts mj_forward() already
+    // computed, so it costs nothing extra and needs no <sensor> block. Uses contact
+    // EXISTENCE, not force: this model's constraint forces are approximate.
     //
-    // Reads the contacts mj_forward() already computed for the current state, so it
-    // costs nothing extra and needs no <sensor> block in the MJCF. Uses contact
-    // existence (a geometric test), not contact force — this model reconstructs state
-    // from joint feedback without the true actuator state, so its constraint forces
-    // are approximate while interpenetration is exact.
-    //
-    // SIM ONLY. On hardware this is replaced by a torque-residual estimator behind the
-    // same accessor, so callers must not depend on where the signal comes from.
+    // SIM ONLY -- on hardware a torque-residual estimator replaces it behind the same
+    // accessor, so callers must not depend on where the signal comes from.
     bool inContact(legs::Side side) const;
 
  private:

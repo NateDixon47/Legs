@@ -105,8 +105,25 @@
 #   - the driver's command_position_min/max are NOT enforced, because position is not
 #     claimed. Nothing upstream is watching where the joint goes, so a position-window
 #     cutout has to live in whatever node is commanding.
-# The URDF bounds effort to +/-8 Nm, against a ~4.3 Nm worst-case gravity load, rather
-# than leaving the +/-60 Nm default.
+# The URDF bounds effort to +/-5.0 Nm (8.0 -> 2.0 -> 4.0 on 2026-12-12, up to 10.0 on
+# 2026-12-13 for PD gain tuning, back down to 5.0 the same evening) rather than leaving the
+# +/-60 Nm default. 5.0 sits just above leg_bench_node's 4.0 Nm effort_limit default so the
+# node clamp is always what binds -- the driver rejects rather than clamps, and a rejection
+# kills the command stream. Raise both only for gain identification; see the URDF comment. Worst-case gravity over the leg's whole joint
+# range is 0.9843 Nm, not the ~4.3 Nm this comment used to cite: that figure came from the
+# femur inertial that was wrong by a frame error until 2026-12-12. Gravity is not the
+# binding term though: BREAKAWAY friction measured the same day is (0.53, 0.55, 0.70-1.04)
+# Nm against gravity of (-0.322, -0.361, +0.143) Nm at home, i.e. 1.5x gravity on the hips
+# and 5-7x at the knee. Worst gravity plus breakaway is 1.53 Nm before any tracking
+# effort, and the validated trajectory peak is 2.86 Nm, so 4.0 is 1.4x the real peak.
+# leg_bench_node clamps lower (effort_limit default 3.0 Nm), so this bound only catches a
+# bug in that node.
+#
+# Effort seeds to ZERO when claimed (driver.cpp:450), unlike position which seeds from
+# feedback (driver.cpp:447). So the leg is limp from the switch until your first command
+# lands. One 5 ms control period of that costs 0.007-0.017 deg; the driver's 1 s
+# can_timeout_ticks window costs a full collapse. STREAM THE EFFORT COMMAND BEFORE
+# SWITCHING, never after.
 /bench/effort_controller:
   ros__parameters:
     type: forward_command_controller/ForwardCommandController

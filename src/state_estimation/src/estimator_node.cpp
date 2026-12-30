@@ -16,11 +16,9 @@ constexpr double kRadToDeg = 180.0 / M_PI;
 
 // Attitude estimation node: an adapter around estimation::StateEstimator.
 //
-// The filter does the maths and knows nothing about ROS. This node does everything the
-// filter deliberately refuses to: message conversion, the clock, parameters, and the
-// CSV. Nothing is published yet -- the deliverable for now is a measured error, and
-// wiring the estimate into the control loop before that number exists means debugging
-// the controller and the estimator at the same time.
+// The filter does the maths and knows nothing about ROS; this node does the message
+// conversion, the clock, the parameters and the CSV. Nothing is published yet -- the
+// deliverable for now is a measured error.
 //
 // Ground truth rides inside the same message: msg.orientation is the MJCF framequat of
 // the IMU site. It goes in the log for scoring and must NEVER reach the filter.
@@ -35,7 +33,7 @@ class EstimatorNode : public rclcpp::Node {
                 "/imu_sensor_broadcaster/imu", 10,
                 std::bind(&EstimatorNode::imu_callback, this, std::placeholders::_1));
 
-            log_file_.open("attitude_log.csv");
+            log_file_.open("logs/attitude_log.csv");
             log_file_ << "time," << "roll_est_deg," << "pitch_est_deg,"
                       << "roll_true_deg," << "pitch_true_deg,"
                       << "bias_x," << "bias_y," << "bias_z\n";
@@ -83,11 +81,9 @@ class EstimatorNode : public rclcpp::Node {
 
             const double dt = stamp - prev_stamp_;
 
-            // Stored UNCONDITIONALLY, which is what makes a sim reset self-healing: time
-            // jumps backwards, one negative dt is discarded, and because the earlier
-            // stamp is now stored the next sample is positive again. Store only on
-            // success and we would compare against a future stamp forever, rejecting
-            // every message from then on.
+            // Stored UNCONDITIONALLY, which makes a sim reset self-healing: one negative
+            // dt is discarded and the next sample is positive again. Storing only on
+            // success compares against a future stamp forever.
             prev_stamp_ = stamp;
 
             if (dt <= 0.0) {

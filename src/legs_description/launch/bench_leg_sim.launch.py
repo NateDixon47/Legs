@@ -250,7 +250,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "log_path",
-                default_value="leg_bench_log.csv",
+                default_value="logs/leg_bench_log.csv",
                 description='CSV output path; "" disables logging',
             ),
             OpaqueFunction(function=launch_setup),

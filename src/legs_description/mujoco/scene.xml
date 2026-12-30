@@ -1,12 +1,43 @@
 <mujoco model="scene">
   <include file="bipedal.xml"/>
 
-  <statistic center="0 0 0" extent="1.5"/>
+  <!-- center is where the free camera looks on startup; extent sets how far away it
+       starts, as mjv_defaultFreeCamera uses distance = 1.5 * extent. The hand-framed
+       view sat 2.49 m from the robot and its sight line crossed torso height at
+       z=0.45, so: extent 1.66 -> 2.49 m, and center z 0.45.
+       extent also scales some visual decorations (contact arrows, perturb widgets),
+       which is why it is 1.66 and not something rounder. -->
+  <statistic center="0 0 0.45" extent="1.66"/>
 
   <visual>
     <headlight diffuse="0.6 0.6 0.6" ambient="0.1 0.1 0.1" specular="0 0 0"/>
     <rgba haze="0.15 0.25 0.35 1"/>
-    <global azimuth="120" elevation="-20"/>
+    <!-- cameraid 0 opens on the first model camera, "track" on the base body in
+         bipedal.xml, so the viewer starts already following the robot from the framing
+         below. simulate puts any cameraid >= 0 into mjCAMERA_FIXED.
+
+         THE TRADE: a fixed camera ignores the mouse. Drag, scroll and pan do nothing
+         while it is active. Two ways out, both keeping this orientation:
+           Esc                    -> free camera, mouse live, but see the warning below
+           double-click the torso -> mjCAMERA_TRACKING: follows the body AND steers,
+                                     which is the best mode. No MJCF attribute sets it.
+
+         WARNING about Esc. simulate's AlignAndScaleView is an either/or: when cameraid
+         is >= 0 it takes the fixed branch and never calls mjv_defaultFreeCamera, so the
+         free camera keeps the host node's model-blind mjv_defaultCamera values --
+         azimuth 90, elevation -45, distance 2.0, lookat 0 0 0 -- NOT the azimuth and
+         elevation below. Pressing Esc therefore jumps to a side-on view centred on the
+         floor. One scroll and drag recovers it. Set cameraid="-1" if you would rather
+         open free and movable at the framing below, and double-click to start tracking.
+
+         azimuth 121 / elevation -19.2 is the view framed by hand in the viewer on
+         2026-12-29 and copied out with Rendering > Copy camera. Converted from the
+         reported xyaxes by forward = up x right, then
+             azimuth   = atan2(forward_y, forward_x)
+             elevation = asin(forward_z)
+         Keep those two formulas if you ever re-copy a view; the numbers below are not
+         the ones the viewer prints. -->
+    <global azimuth="121" elevation="-19.2" cameraid="0"/>
   </visual>
 
 

@@ -35,7 +35,7 @@ switched on:
     ros2 run legs_description sine_probe.py --ros-args \\
         -p joints:="[left_hip_pitch]" -p period:=1.0 -p cycles:=4
 
-Logs every published command to `log_path` (default /home/nate/legs_ws/sine_log.csv) as
+Logs every published command to `log_path` (default /home/nate/legs_ws/logs/sine_log.csv) as
 `time, phase, <j>_cmd, <j>_motor, <j>_motor_vel`. Measured velocity is included because the
 oscillation's amplitude in velocity is what made it obvious in mirror_log.csv. Set log_path
 to "" to disable (via the CLI that is -p log_path:="''", since -p log_path:= will not parse).
@@ -83,7 +83,7 @@ class SineProbe(Node):
         self.limit = float(self.declare_parameter("limit", 6.5).value)
 
         log_path = self.declare_parameter(
-            "log_path", "/home/nate/legs_ws/sine_log.csv"
+            "log_path", "/home/nate/legs_ws/logs/sine_log.csv"
         ).value
 
         if self.amp <= 0.0 or self.period <= 0.0 or self.cycles < 1 or self.rate <= 0.0:
