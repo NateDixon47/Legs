@@ -1,15 +1,19 @@
 # Legs — Custom Bipedal Robot
 
-Legs is a custom 6-DoF bipedal robot inspired by the LimX Dynamics TRON 1. The project explores model-based locomotion through capture-point footstep planning, task-space trajectory generation, and optimization-based whole-body control, with the goal of transferring dynamic walking from simulation to physical hardware.
+Legs is a custom 6-DoF bipedal robot inspired by the LimX Dynamics TRON 1. The project explores model-based locomotion through capture-point footstep planning, task-space trajectory generation, and optimization-based whole-body control, with the goal of transferring dynamic walking from simulation to physical hardware. The robot was first taught to walk with reinforcement learning; this model-based stack is the alternative to that approach, and the two are compared [below](#earlier-approach-learned-locomotion).
+
+The whole-body controller walks at speeds up to 1.6 m/s in simulation. The clip below steps through 0.5, 1.0 and 1.5 m/s. The target speed is a single number published on `/desired_vel`; the capture-point planner turns it into new foothold placements on the fly, and nothing else is rescheduled. The nominal 0.2 s swing duration and the QP task weights stay fixed, so the robot absorbs the speed change by lengthening its stride rather than by stepping faster.
 
 <p align="center">
   <img src="docs/media/walking.gif" width="75%" alt="Dynamic walking in MuJoCo">
-  <br><em>Dynamic walking driven by the whole-body QP</em>
+  <br><em>Walking at 0.5, 1.0 and 1.5 m/s under the whole-body QP</em>
 </p>
+
+Torso height is a task inside the same QP rather than a separate controller, so it can be retargeted while the robot is moving. The clip below tracks a new height command, published on `/height_des` against a 0.475 m nominal, without breaking stride. The QP drives the vertical base acceleration toward the setpoint with near-critical damping and resolves it against the contact and torque constraints in the same solve, so the legs compress and extend underneath a gait that never pauses.
 
 <p align="center">
   <img src="docs/media/height_change.gif" width="75%" alt="Base-height tracking in MuJoCo">
-  <br><em>Base-height tracking while stepping in place</em>
+  <br><em>Tracking a new torso-height command without breaking stride</em>
 </p>
 
 ## Overview
@@ -68,6 +72,27 @@ Implementation: [Footstep planner](src/footstep_planner/src/cp.cpp) · [Trajecto
 The whole-body controller formulates locomotion as a quadratic program over generalized accelerations and stance-foot contact forces. Weighted task objectives coordinate swing-foot tracking, base posture, and height control, subject to the floating-base dynamics, a no-slip condition at the stance foot, and actuator torque limits. Joint torques are recovered from the actuated equations of motion after OSQP solves the QP.
 
 Implementation: [Whole-body controller](src/legs_control/src/wbc.cpp) · [Controller header](src/legs_control/include/legs_control/wbc.hpp)
+
+## Earlier Approach: Learned Locomotion
+
+<p align="center">
+  <img src="docs/media/rl_walking.gif" width="75%" alt="PPO locomotion policy in Isaac Lab">
+  <br><em>An earlier PPO policy for the same robot, trained in NVIDIA Isaac Lab</em>
+</p>
+
+Before any of the above existed, this robot learned to walk by reinforcement learning. A PPO
+policy was trained in NVIDIA Isaac Lab against a velocity command, using an asymmetric
+actor-critic — the critic sees privileged state the policy does not — and a contact-schedule
+gait reward. It walks, and it took far less engineering to reach a gait than the whole-body QP
+did. That work lives in a separate Isaac Lab project.
+
+The model-based controller here is the alternative to that approach rather than its successor.
+A learned policy is opaque: when it limps or drifts there is no term to inspect, only a reward
+to re-weight and another several hours of training. The QP is assembled from quantities that
+can be measured and checked individually — the mass matrix, the contact Jacobian, the capture
+point, each task weight — which is what makes it tractable to debug on real hardware, where a
+retraining loop is not an option. The learned policy reached a working gait sooner; the
+model-based stack is the one that can be reasoned about when it fails.
 
 ## Hardware Integration and Experimental Validation
 
