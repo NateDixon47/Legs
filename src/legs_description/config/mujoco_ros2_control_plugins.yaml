@@ -7,3 +7,7 @@
       heart_beat_plugin:
         type: "mujoco_ros2_control_plugins/HeartbeatPublisherPlugin"
         update_rate: 1.0
+      # Applies an external wrench to a named MJCF body for a set duration via
+      # the ~/apply_wrench service. Used by push_test.py to disturb the base.
+      external_wrench_plugin:
+        type: "mujoco_ros2_control_plugins/ExternalWrenchPlugin"
