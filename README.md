@@ -1,13 +1,47 @@
 # Legs — Custom Bipedal Robot
 
-Legs is a 6-DoF bipedal robot designed and built from scratch — mechanics, actuator integration and control software — taking the LimX Dynamics TRON 1 as conceptual inspiration. The project explores model-based locomotion through capture-point footstep planning, task-space trajectory generation, and optimization-based whole-body control, with the goal of transferring dynamic walking from simulation to physical hardware. The robot was first taught to walk with reinforcement learning; this model-based stack is the alternative to that approach, and the two are compared [below](#earlier-approach-learned-locomotion).
+Legs is a 6-DoF bipedal robot designed, fabricated, and programmed independently, from the mechanical structure through to the real-time control software. The work spans mechanical design and 3D-printed fabrication, actuator integration over CAN, rigid-body dynamics, capture-point motion planning, base state estimation, and optimization-based whole-body control, all running on a single ROS 2 stack shared between simulation and hardware.
 
-The whole-body controller walks at speeds up to 1.6 m/s in simulation. The clip below steps through 0.5, 1.0 and 1.5 m/s. The target speed is a single number published on `/desired_vel`. The capture-point planner turns it into new foothold placements on the fly, and nothing else is rescheduled. The nominal 0.2 s swing duration and the QP task weights stay fixed, so the robot absorbs the speed change by lengthening its stride rather than by stepping faster.
+This repository contains the model-based locomotion work. The robot was first taught to walk with reinforcement learning; that implementation is maintained in a separate repository and is [summarized below](#earlier-approach-learned-locomotion).
 
 <p align="center">
-  <img src="docs/media/walking.gif" width="75%" alt="Dynamic walking in MuJoCo">
-  <br><em>Walking at 0.5, 1.0 and 1.5 m/s under the whole-body QP</em>
+  <img src="docs/media/legs_picture.png" height="450" alt="The assembled Legs robot">
+  &nbsp;&nbsp;
+  <img src="docs/media/constant_speed.gif" height="450" alt="Model-based locomotion in MuJoCo">
+  <br>
+  <em>Left: the assembled robot. Right: model-based locomotion in MuJoCo at a constant commanded speed.</em>
 </p>
+
+## Key Results
+
+| Metric | Result |
+|---|---:|
+| Simulated walking speed | Up to 1.6 m/s |
+| Frontal disturbance rejection (simulation) | 80 N for 100 ms |
+| Lateral disturbance rejection (simulation) | 50 N for 100 ms |
+| Whole-body QP solve time | ~73 µs |
+| Physical single-leg foot tracking error (position mode) | 1.4 mm RMS |
+| Physical single-leg control loop rate | 200 Hz |
+
+## Overview
+
+- Custom mechanical design with three actuated joints per leg and point feet.
+- Capture-point footstep planning and task-space swing-foot trajectories.
+- QP-based whole-body control implemented in C++ using Eigen and OSQP.
+- One ROS 2 control stack targeting both MuJoCo simulation and the physical actuators.
+
+## Locomotion Demonstrations
+
+### Velocity Tracking
+
+The robot achieves stable dynamic walking at speeds up to 1.6 m/s in simulation. The clip below shows the robot transitioning between commanded velocities of 0.5, 1.0, and 1.5 m/s. The target speed is a single number published on `/desired_vel`. The capture-point planner translates these commands into updated foothold placements in real time, eliminating the need for rescheduling. The nominal 0.2 s swing duration and the QP task weights stay fixed, so the robot absorbs the speed change by lengthening its stride rather than by stepping faster.
+
+<p align="center">
+  <img src="docs/media/walking.gif" width="75%" alt="Velocity tracking in MuJoCo">
+  <br><em>Transitioning between commanded velocities of 0.5, 1.0 and 1.5 m/s</em>
+</p>
+
+### Torso Height Adjustment
 
 Torso height is a task inside the same QP rather than a separate controller, so it can be retargeted while the robot is moving. The clip below tracks a new height command, without breaking stride. The QP drives the vertical base acceleration toward the setpoint with near-critical damping and resolves it against the contact and torque constraints in the same solve, so the legs compress and extend underneath a gait that never pauses.
 
@@ -16,43 +50,20 @@ Torso height is a task inside the same QP rather than a separate controller, so 
   <br><em>Tracking a new torso-height command without breaking stride</em>
 </p>
 
+### Disturbance Rejection
+
 The same controller rejects disturbances without a separate recovery mode. Pushes are applied in simulation as a timed force on the floating base, and the robot absorbs them mid-stride: it consistently survives 80 N from the front and 50 N from the side held for 100 ms. Nothing is scheduled in response — the capture point moves, the footstep planner picks a different foothold, and the QP tracks the new swing trajectory.
 
 <p align="center">
   <img src="docs/media/push.gif" width="75%" alt="Recovering from pushes while walking in MuJoCo">
-  <br><em>Rejecting lateral and frontal pushes without breaking stride</em>
+  <br><em>Rejecting lateral and frontal disturbances while maintaining balance</em>
 </p>
-
-
-## Overview
-
-- Custom mechanical design with three actuated joints per leg and point feet.
-- Capture-point footstep planning and task-space swing-foot trajectories.
-- QP-based whole-body control implemented in C++ using Eigen and OSQP.
-- One ROS 2 control stack driving both MuJoCo simulation and the physical actuators.
-
-### Key results
-
-| Metric | Result |
-|---|---:|
-| Simulated walking speed | Up to 1.6 m/s |
-| Whole-body QP solve time | ~73 µs |
-| Physical single-leg foot tracking error (position mode) | 1.4 mm RMS |
-| Single-leg control loop rate | 200 Hz |
 
 ## Robot Design
 
-Every structural part of this robot is an original design, not an off-the-shelf platform or a
-vendor reference model. The torso, hips, femurs, tibias and feet were modelled from scratch
-around the RobStride actuators, and the link geometry and mass distribution were revised
-against bench measurements rather than trusted from CAD — a correction that mattered, since
-the identified actuator inertia came out roughly 1.5x the CAD estimate. The mesh set in
-[`legs_description/meshes`](src/legs_description/meshes/final_stl) still carries that
-iteration history, from `tibia_longer` through `foot_v4` to `body_v3`.
+The structure is an original design rather than an off-the-shelf platform or a vendor reference model. The torso, hips, femurs, tibias, and feet were modeled from scratch around the RobStride actuators, with the link geometry and mass distribution refined through physical measurements and bench testing rather than trusted from CAD. The off-the-shelf components are limited to the knee drivetrain — timing pulleys, belt, and tensioner — and standard fasteners. The mesh set in `legs_description/meshes` reflects this iterative design process.
 
-The TRON 1 informed the concept — a compact 6-DoF biped walking on point feet — but none of
-the geometry. Six quasi-direct-drive actuators give each leg a hip yaw, hip pitch and knee
-joint, and the mechanical and software design targets torque-controlled locomotion throughout.
+The TRON 1 informed the concept — a compact 6-DoF biped walking on point feet — but none of the geometry. Six quasi-direct-drive actuators provide three degrees of freedom per leg: hip yaw, hip pitch, and knee pitch. Both the mechanical and software architectures are designed for torque-controlled locomotion.
 
 | Component | Specification |
 |---|---|
@@ -64,22 +75,20 @@ joint, and the mechanical and software design targets torque-controlled locomoti
 
 ### Mechanical Design
 
-Legs is a custom 6-DoF bipedal robot inspired by the TRON 1 platform. Each leg features three actuated joints (hip yaw, hip pitch, and knee pitch), driven by RobStride 03 quasi-direct-drive actuators.
-
 The mechanical architecture incorporates a belt-driven knee transmission, allowing the knee actuator to be mounted proximally to reduce distal leg inertia. The structural components were designed in SolidWorks and fabricated primarily through 3D printing, enabling rapid prototyping and iterative design improvements.
 
 The robot features a modular mechanical architecture, point-contact feet, and a central enclosure housing the onboard computing, power distribution, and control electronics. The design prioritizes low limb inertia, ease of assembly, and accessibility for hardware testing and maintenance.
 
 <p align="center">
-  <img src="docs/media/legs_cad_exploded.png" width="62%" alt="Exploded CAD view of the right leg">
-  <br><em>Exploded view of the right leg: hip-pitch actuator, femur shells, knee pivot and point foot</em>
+  <img src="docs/media/legs_cad_exploded.png" width="62%" alt="Exploded CAD view of the left leg">
+  <br><em>Exploded view of the left leg: hip-pitch actuator, femur, knee pivot and point foot</em>
 </p>
 
 ## System Architecture
 
 ![Model-based control architecture](docs/media/architecture.svg)
 
-Four ROS 2 nodes run in sequence, each answering one question, with measured state fed back to all three planning and control stages. Underneath them, `ros2_control` presents the same interface whether the robot is simulated or physical, so the entire stack above swaps between MuJoCo and hardware without modification.
+Four ROS 2 nodes make up the control stack, each answering one question, with measured state fed back to every planning and control stage. Underneath them, `ros2_control` provides a common hardware abstraction, so the same stack can target either MuJoCo or the physical actuators without changing the layers above it. Simulation and single-leg hardware testing both run through this interface; full-body hardware locomotion has not yet been validated.
 
 | Node | Question it answers |
 |---|---|
@@ -98,7 +107,7 @@ Implementation: [Footstep planner](src/footstep_planner/src/cp.cpp) · [Trajecto
 
 ### Whole-Body Control
 
-The whole-body controller formulates locomotion as a quadratic program over generalized accelerations and stance-foot contact forces. Weighted task objectives coordinate swing-foot tracking, base posture, and height control, subject to the floating-base dynamics, a no-slip condition at the stance foot, and actuator torque limits. Joint torques are recovered from the actuated equations of motion after OSQP solves the QP.
+The whole-body controller formulates locomotion as a quadratic program over generalized accelerations and stance-foot contact forces. Weighted task objectives coordinate swing-foot tracking, base posture, and height control while enforcing floating-base dynamics, stance-foot contact constraints, friction cones, and actuator torque limits. Joint torques are recovered from the actuated equations of motion after OSQP solves the QP.
 
 Implementation: [Whole-body controller](src/legs_control/src/wbc.cpp) · [Controller header](src/legs_control/include/legs_control/wbc.hpp)
 
@@ -109,19 +118,9 @@ Implementation: [Whole-body controller](src/legs_control/src/wbc.cpp) · [Contro
   <br><em>An earlier PPO policy for the same robot, trained in NVIDIA Isaac Lab</em>
 </p>
 
-Before any of the above existed, this robot learned to walk by reinforcement learning. A PPO
-policy was trained in NVIDIA Isaac Lab against a velocity command, using an asymmetric
-actor-critic — the critic sees privileged state the policy does not — and a contact-schedule
-gait reward. It walks, and it took far less engineering to reach a gait than the whole-body QP
-did. That work lives in a separate Isaac Lab project.
+Before the model-based stack existed, this robot learned to walk by reinforcement learning. A PPO policy was trained in NVIDIA Isaac Lab against a velocity command, using an asymmetric actor-critic — the critic sees privileged state the policy does not — and a contact-schedule gait reward. That implementation is maintained in a separate Isaac Lab repository and is not part of this one.
 
-The model-based controller here is the alternative to that approach rather than its successor.
-A learned policy is opaque: when it limps or drifts there is no term to inspect, only a reward
-to re-weight and another several hours of training. The QP is assembled from quantities that
-can be measured and checked individually — the mass matrix, the contact Jacobian, the capture
-point, each task weight — which is what makes it tractable to debug on real hardware, where a
-retraining loop is not an option. The learned policy reached a working gait sooner; the
-model-based stack is the one that can be reasoned about when it fails.
+The model-based controller here was developed as an alternative formulation rather than a replacement. It states its control objectives and physical constraints explicitly — task weights, contact conditions, torque limits — so the intermediate quantities that produce a torque command can be inspected individually, which is useful during hardware integration. The two approaches are complementary: each solves the same locomotion problem with different tools, and each has been the right tool at a different stage of the project.
 
 ## Hardware Integration and Experimental Validation
 
