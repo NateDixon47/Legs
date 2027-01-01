@@ -38,12 +38,12 @@ The robot achieves stable dynamic walking at speeds up to 1.6 m/s in simulation.
 
 <p align="center">
   <img src="docs/media/walking.gif" width="75%" alt="Velocity tracking in MuJoCo">
-  <br><em>Transitioning between commanded velocities of 0.5, 1.0 and 1.5 m/s</em>
+  <br><em>Transitioning between commanded velocities of 0.5, 1.0, and 1.5 m/s</em>
 </p>
 
 ### Torso Height Adjustment
 
-Torso height is a task inside the same QP rather than a separate controller, so it can be retargeted while the robot is moving. The clip below tracks a new height command, without breaking stride. The QP drives the vertical base acceleration toward the setpoint with near-critical damping and resolves it against the contact and torque constraints in the same solve, so the legs compress and extend underneath a gait that never pauses.
+Torso height is a task inside the same QP rather than a separate controller, so it can be retargeted while the robot is moving. The clip below tracks a new height command without breaking stride. The QP drives the vertical base acceleration toward the setpoint with near-critical damping and resolves it against the contact and torque constraints in the same solve, so the legs compress and extend underneath a gait that never pauses.
 
 <p align="center">
   <img src="docs/media/height_change.gif" width="75%" alt="Base-height tracking in MuJoCo">
@@ -81,14 +81,14 @@ The robot features a modular mechanical architecture, point-contact feet, and a 
 
 <p align="center">
   <img src="docs/media/legs_cad_exploded.png" width="62%" alt="Exploded CAD view of the left leg">
-  <br><em>Exploded view of the left leg: hip-pitch actuator, femur, knee pivot and point foot</em>
+  <br><em>Exploded view of the left leg: hip-pitch actuator, femur, knee pivot, and point foot</em>
 </p>
 
 ## System Architecture
 
 ![Model-based control architecture](docs/media/architecture.svg)
 
-Four ROS 2 nodes make up the control stack, each answering one question, with measured state fed back to every planning and control stage. Underneath them, `ros2_control` provides a common hardware abstraction, so the same stack can target either MuJoCo or the physical actuators without changing the layers above it. Simulation and single-leg hardware testing both run through this interface; full-body hardware locomotion has not yet been validated.
+Four ROS 2 nodes make up the control stack, each answering one question, with the measured state fed back to every planning and control stage. Underneath them, `ros2_control` provides a common hardware abstraction, so the same stack can target either MuJoCo or the physical actuators without changing the layers above it. Simulation and single-leg hardware testing both run through this interface; full-body hardware locomotion has not yet been validated.
 
 | Node | Question it answers |
 |---|---|
@@ -118,7 +118,7 @@ Implementation: [Whole-body controller](src/legs_control/src/wbc.cpp) · [Contro
   <br><em>An earlier PPO policy for the same robot, trained in NVIDIA Isaac Lab</em>
 </p>
 
-Before the model-based stack existed, this robot learned to walk by reinforcement learning. A PPO policy was trained in NVIDIA Isaac Lab against a velocity command, using an asymmetric actor-critic — the critic sees privileged state the policy does not — and a contact-schedule gait reward. That implementation is maintained in a separate Isaac Lab repository and is not part of this one.
+Before the model-based stack existed, this robot learned to walk by reinforcement learning. A PPO policy was trained in NVIDIA Isaac Lab across 4,096 parallel simulation environments for velocity-commanded locomotion, using an asymmetric actor-critic architecture with privileged critic observations, a contact-schedule gait reward, and domain randomization. That implementation is maintained in a separate Isaac Lab repository and is not part of this one.
 
 The model-based controller here was developed as an alternative formulation rather than a replacement. It states its control objectives and physical constraints explicitly — task weights, contact conditions, torque limits — so the intermediate quantities that produce a torque command can be inspected individually, which is useful during hardware integration. The two approaches are complementary: each solves the same locomotion problem with different tools, and each has been the right tool at a different stage of the project.
 
@@ -188,7 +188,7 @@ source install/setup.bash
 ros2 launch legs_description bringup.launch.py
 ```
 
-Optional launch arguments: `headless`, `rviz`, and `record` (all default to `false`). Each node writes a CSV log, and the `plot_*.py` scripts plot them.
+Optional launch arguments: `headless`, `rviz`, and `record` (all default to `false`). Each node writes a CSV log to `logs/`, and the plotting scripts in [`scripts/`](scripts) plot them.
 
 </details>
 
